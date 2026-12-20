@@ -25,6 +25,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,6 +60,8 @@ class AppManagerActivity : AppCompatActivity() {
     private lateinit var listContainer: LinearLayout
     private lateinit var serverTabBtn: Button
     private lateinit var fdroidTabBtn: Button
+    private lateinit var lockDnsBtn: Button
+    private lateinit var softLockBtn: Button
     private lateinit var serverRow: LinearLayout
     private lateinit var fdroidRow: LinearLayout
 
@@ -93,6 +96,7 @@ class AppManagerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (::lockDnsBtn.isInitialized) updateDnsUi(lockDnsBtn, softLockBtn)
         if (cachedApps.isNotEmpty()) {
             renderApps()
         }
@@ -242,7 +246,7 @@ class AppManagerActivity : AppCompatActivity() {
         header.addView(title)
         header.addView(modeBadge)
         header.addView(tabRow)
-        val lockDnsBtn = Button(this).apply {
+        lockDnsBtn = Button(this).apply {
             text = "Lock DNS (permanent)"
             setOnClickListener {
                 val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
@@ -255,16 +259,43 @@ class AppManagerActivity : AppCompatActivity() {
                     .setMessage("This switches DNS to social-media blocking and cannot be undone from the app. Make sure WhatsApp/Signal signup is complete first.")
                     .setPositiveButton("Lock") { _, _ ->
                         PrivateDnsManager.lock(this@AppManagerActivity)
-                        visibility = android.view.View.GONE
+                        updateDnsUi(lockDnsBtn, softLockBtn)
                         statusBanner.text = "DNS locked: social-media blocking active permanently."
                     }
                     .setNegativeButton("Cancel", null)
                     .show()
             }
         }
-        lockDnsBtn.visibility = if (PrivateDnsManager.isLocked(this@AppManagerActivity))
-            android.view.View.GONE else android.view.View.VISIBLE
+        softLockBtn = Button(this).apply {
+            setOnClickListener {
+                val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                if (dpm?.isDeviceOwnerApp(packageName) != true) {
+                    Toast.makeText(this@AppManagerActivity, "Device Owner required", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                if (!PrivateDnsManager.isSoftLocked(this@AppManagerActivity)) {
+                    PrivateDnsManager.enableSoftLock(this@AppManagerActivity)
+                    statusBanner.text = "Soft lock enabled: social blocking active. Unlock DNS for 5 minutes when ready."
+                    updateDnsUi(lockDnsBtn, softLockBtn)
+                    return@setOnClickListener
+                }
+                val started = PrivateDnsManager.startSoftWindow(this@AppManagerActivity)
+                if (started < 0) {
+                    Toast.makeText(this@AppManagerActivity, "Cooling down — try again later", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                statusBanner.text = "DNS unlocked for $started minutes…"
+                scope.launch {
+                    delay(started * 60_000L)
+                    PrivateDnsManager.enforceDefaultDns(this@AppManagerActivity)
+                    updateDnsUi(lockDnsBtn, softLockBtn)
+                }
+                updateDnsUi(lockDnsBtn, softLockBtn)
+            }
+        }
         header.addView(lockDnsBtn)
+        header.addView(softLockBtn)
+        updateDnsUi(lockDnsBtn, softLockBtn)
         header.addView(serverRow)
         header.addView(fdroidRow)
         header.addView(statusBanner)
@@ -761,6 +792,39 @@ class AppManagerActivity : AppCompatActivity() {
         if (AppBlocklist.isBlocked(this, packageName)) return "blocked by device policy"
 
         return null
+    }
+
+    /** Refresh DNS lock/soft-lock button labels and enabled states from persisted state. */
+    private fun updateDnsUi(lockDnsBtn: Button, softLockBtn: Button) {
+        val now = System.currentTimeMillis()
+        if (PrivateDnsManager.isLocked(this)) {
+            lockDnsBtn.visibility = android.view.View.GONE
+            softLockBtn.visibility = android.view.View.GONE
+            return
+        }
+        lockDnsBtn.visibility = android.view.View.VISIBLE
+        softLockBtn.visibility = android.view.View.VISIBLE
+        if (!PrivateDnsManager.isSoftLocked(this)) {
+            softLockBtn.text = "Soft lock DNS"
+            softLockBtn.isEnabled = true
+            return
+        }
+        val windowEnd = PrivateDnsManager.windowEnd(this)
+        val nextAllowed = PrivateDnsManager.nextAllowed(this)
+        when {
+            now < windowEnd -> {
+                softLockBtn.text = "DNS unlocked for ${((windowEnd - now) / 60_000L) + 1} more min"
+                softLockBtn.isEnabled = false
+            }
+            now < nextAllowed -> {
+                softLockBtn.text = "Soft lock cooling down (${((nextAllowed - now) / 60_000L) + 1} min)"
+                softLockBtn.isEnabled = false
+            }
+            else -> {
+                softLockBtn.text = "Unlock DNS for ${PrivateDnsManager.useMinutes(this)} min"
+                softLockBtn.isEnabled = true
+            }
+        }
     }
 
     companion object {

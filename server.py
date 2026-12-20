@@ -757,7 +757,7 @@ def render_index_html(
             <div class="k">Signer SHA-256 (B64)</div>
             <div><code>{html.escape(str(meta["cert_sha256_base64"]))}</code></div>
             <div class="k">Global DNS Policy</div>
-            <div>Control D social filter (<code>no-ads-malware-porn-gambling-social.freedns.controld.com</code>) for DNS-level blocking of listed domains + ads. Chrome additionally enforces a managed <code>URLBlocklist</code> (YouTube, Netflix, Douyin and ~28 social/content domains) pushed by the DPC. The <strong>Load messages (10s)</strong> button temporarily switches to adblock-only DNS (<code>dns.adguard-dns.com</code>), then reverts.</div>
+            <div>Three modes: <strong>unlocked</strong> = adblock-only DNS (ads/porn/fake news blocked, messaging allowed); <strong>soft lock</strong> = social blocking with escalating timed unlock windows (5 min use / 10 min break, doubling each use up to one year); <strong>perma lock</strong> = social blocking permanently. Chrome additionally enforces a managed <code>URLBlocklist</code>.</div>
             <div class="k">Restrictions</div>
             <div><code>DISALLOW_INSTALL_UNKNOWN_SOURCES</code>, <code>DISALLOW_SAFE_BOOT</code>, <code>DISALLOW_FACTORY_RESET</code>, <code>DISALLOW_ADD_USER</code>, <code>DISALLOW_DEBUGGING_FEATURES</code></div>
             <div class="k">App Enforcement</div>
