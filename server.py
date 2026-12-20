@@ -25,16 +25,41 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-BASE_DIR = Path("/home/omni/dumbphone-mdm")
+# All locations are configurable via environment variables so the server runs on
+# any machine (Linux, macOS, Windows) without code changes:
+#   DEGOOP_HOME     - data directory (APK, apks/, hosts, QR artifacts)
+#   KREVING_APK_PATH- optional Kreving APK location
+#   ANDROID_HOME    - Android SDK location, used to find aapt2/apksigner
+#   AAPT2_BIN / APKSIGNER_BIN - explicit tool paths override everything
+import shutil
+
+BASE_DIR = Path(os.environ.get("DEGOOP_HOME", str(Path.home() / "de-goop-mdm")))
 APK_PATH = BASE_DIR / "dumbphone-dpc.apk"
-KREVING_APK_PATH = Path("/home/omni/kreving-stack/dist/kreving.apk")
+KREVING_APK_PATH = Path(os.environ.get("KREVING_APK_PATH", str(BASE_DIR / "apks" / "kreving.apk")))
 EXTRA_APKS_DIR = BASE_DIR / "apks"
 HOSTS_PATH = BASE_DIR / "hosts-baseline.txt"
 PROVISIONING_JSON_PATH = BASE_DIR / "provisioning.json"
 PROVISIONING_QR_PNG_PATH = BASE_DIR / "provisioning-qr.png"
 
-AAPT2_BIN = "/home/omni/android-sdk/build-tools/34.0.0/aapt2"
-APKSIGNER_BIN = "/home/omni/android-sdk/build-tools/34.0.0/apksigner"
+_ANDROID_HOME = os.environ.get("ANDROID_HOME", "")
+
+
+def _find_android_tool(name: str) -> str:
+    explicit = os.environ.get(name.upper() + "_BIN")
+    if explicit:
+        return explicit
+    if _ANDROID_HOME:
+        build_tools = Path(_ANDROID_HOME) / "build-tools"
+        if build_tools.is_dir():
+            for version in sorted(build_tools.iterdir(), reverse=True):
+                candidate = version / name
+                if candidate.exists():
+                    return str(candidate)
+    return shutil.which(name) or name
+
+
+AAPT2_BIN = _find_android_tool("aapt2")
+APKSIGNER_BIN = _find_android_tool("apksigner")
 
 PORT = int(os.environ.get("MDM_PORT", "4466"))
 ADMIN_COMPONENT = "com.local.dumbphonedpc/com.local.dumbphonedpc.DumbphoneDeviceAdminReceiver"

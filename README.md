@@ -1,22 +1,38 @@
 # de-goop
 
 Android Device Owner "dumbphone" MDM: QR provisioning, app denylist enforcement,
-a filtered WebView browser, and silent app installation from a local server.
+a filtered WebView browser, Chrome URL blocking, and silent app installation
+from a local server. Works on Linux, macOS, and Windows.
+
+## Quick start (one time)
+
+Prerequisites: **Python 3** and a **JDK** (Java 17+).
+
+**macOS / Linux:**
+
+```bash
+curl -LO https://github.com/wjvdb/de-goop/releases/latest/download/setup.sh
+chmod +x setup.sh && ./setup.sh
+```
+
+**Windows (PowerShell):**
+
+```powershell
+iwr -useb https://github.com/wjvdb/de-goop/releases/latest/download/setup.ps1 -OutFile setup.ps1
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+```
+
+The script auto-generates your signing key, signs the app, starts the server on
+port 4466, and opens the browser with the provisioning QR code. Then factory-reset
+the phone, tap the welcome title 6 times, and scan the QR.
+
+Full details: [guide.md](guide.md).
 
 ## Layout
 
-- `server.py` — provisioning & managed-APK HTTP server (port 4466): QR payload,
-  APK catalog, split-APK bundles, event log.
-- `dumbphone-dpc/` — Android Device Owner app (Kotlin/Gradle): policy enforcement,
-  app denylist, filtered browser, silent PackageInstaller installs.
-- `guide.md` — full Ubuntu build & provisioning guide.
+- `server.py` — provisioning & managed-APK HTTP server (port 4466)
+- `dumbphone-dpc/` — Android Device Owner app (Kotlin/Gradle)
+- `setup.sh` / `setup.ps1` — one-time setup for macOS/Linux and Windows
+- `guide.md` — full guide
 
-## Setup
-
-Follow `guide.md`. Signing keys, APKs and the downloaded blocklist are intentionally
-not committed — generate your own keystore and fetch the blocklist as described there.
-
-## Security note
-
-`guide.md` contains example keystore passwords from the original setup. Replace them
-with your own before sharing this repository anywhere.
+Signing keys, APKs and downloaded blocklists are intentionally not committed.
