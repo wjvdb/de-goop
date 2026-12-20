@@ -43,7 +43,7 @@ class DumbphoneDeviceAdminReceiver : DeviceAdminReceiver() {
             } catch (_: Exception) {}
 
             applyUserRestrictions(context, dpm, admin)
-            ChromePolicyManager.applyChromeUrlBlocklist(context)
+            ChromePolicyManager.applyChromePolicies(context)
 
             // Defer the app-denylist sweep: running it synchronously here ANR'd the setup
             // wizard (hundreds of PackageManager IPC queries on the main thread) and left the
