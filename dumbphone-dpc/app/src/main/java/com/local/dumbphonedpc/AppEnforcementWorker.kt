@@ -29,7 +29,7 @@ class AppEnforcementWorker(appContext: Context, params: WorkerParameters) :
 
         return try {
             AppBlocklist.enforceAllInstalled(applicationContext, dpm, admin)
-            ChromePolicyManager.applyChromeUrlBlocklist(applicationContext)
+            ChromePolicyManager.applyChromePolicies(applicationContext)
             Result.success()
         } catch (_: Exception) {
             if (runAttemptCount < 3) Result.retry() else Result.failure()

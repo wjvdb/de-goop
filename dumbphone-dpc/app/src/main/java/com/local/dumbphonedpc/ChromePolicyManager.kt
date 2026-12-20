@@ -26,7 +26,7 @@ object ChromePolicyManager {
         "imgur.com", "vimeo.com", "threads.net", "bsky.app"
     )
 
-    fun applyChromeUrlBlocklist(context: Context) {
+    fun applyChromePolicies(context: Context) {
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
             ?: return
         if (!dpm.isDeviceOwnerApp(context.packageName)) return
@@ -36,6 +36,12 @@ object ChromePolicyManager {
         // A bare domain already matches all subdomains over both HTTP and HTTPS.
         val restrictions = Bundle().apply {
             putStringArray("URLBlocklist", BLOCKED_DOMAINS.toTypedArray())
+            // Chrome managed policies: no NTP feed suggestions, block notifications,
+            // enforce Google SafeSearch and YouTube restricted mode.
+            putBoolean("NTPContentSuggestionsEnabled", false)
+            putString("DefaultNotificationsSetting", "2")
+            putBoolean("ForceGoogleSafeSearch", true)
+            putString("ForceYouTubeRestrict", "2")
         }
         try {
             dpm.setApplicationRestrictions(admin, CHROME_PACKAGE, restrictions)

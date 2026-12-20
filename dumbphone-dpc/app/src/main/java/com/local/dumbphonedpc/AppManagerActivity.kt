@@ -20,11 +20,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,6 +61,10 @@ class AppManagerActivity : AppCompatActivity() {
     private lateinit var listContainer: LinearLayout
     private lateinit var serverTabBtn: Button
     private lateinit var fdroidTabBtn: Button
+    private lateinit var lockDnsBtn: Button
+    private lateinit var softLockBtn: Button
+    private lateinit var inviteTabBtn: Button
+    private var inviteServer: InviteServer? = null
     private lateinit var serverRow: LinearLayout
     private lateinit var fdroidRow: LinearLayout
 
@@ -81,6 +87,7 @@ class AppManagerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
         buildUi()
         ContextCompat.registerReceiver(
             this,
@@ -93,6 +100,7 @@ class AppManagerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (::lockDnsBtn.isInitialized) updateDnsUi(lockDnsBtn, softLockBtn)
         if (cachedApps.isNotEmpty()) {
             renderApps()
         }
@@ -100,10 +108,19 @@ class AppManagerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         activeJob?.cancel()
+        inviteServer?.stop()
         try {
             unregisterReceiver(installResultReceiver)
         } catch (_: Exception) {}
         super.onDestroy()
+    }
+
+    /** Pick a color for the current system theme (light or dark). */
+    private fun themed(light: String, dark: String): Int {
+        val night = resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        return Color.parseColor(if (night) dark else light)
     }
 
     private fun dp(v: Int): Int {
@@ -132,7 +149,7 @@ class AppManagerActivity : AppCompatActivity() {
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#EFF6F4"))
+            setBackgroundColor(themed("#EFF6F4", "#0F172A"))
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(
@@ -145,14 +162,14 @@ class AppManagerActivity : AppCompatActivity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(12))
-            setBackgroundColor(Color.parseColor("#FFFFFF"))
+            setBackgroundColor(themed("#FFFFFF", "#1E293B"))
         }
 
         val title = TextView(this).apply {
             text = "de-goop"
             textSize = 20f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#16232E"))
+            setTextColor(themed("#16232E", "#F1F5F9"))
         }
 
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
@@ -170,15 +187,26 @@ class AppManagerActivity : AppCompatActivity() {
 
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         serverTabBtn = Button(this).apply {
-            text = "Server APKs"
+            text = "Server"
+            textSize = 12f
+            setSingleLine(true)
             setOnClickListener { switchMode("server") }
         }
         fdroidTabBtn = Button(this).apply {
-            text = "F-Droid (Curated)"
+            text = "F-Droid"
+            textSize = 12f
+            setSingleLine(true)
             setOnClickListener { switchMode("fdroid") }
         }
         tabRow.addView(serverTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
-        tabRow.addView(fdroidTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        inviteTabBtn = Button(this).apply {
+            text = "Invite"
+            textSize = 12f
+            setSingleLine(true)
+            setOnClickListener { switchMode("invite") }
+        }
+        tabRow.addView(fdroidTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        tabRow.addView(inviteTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         serverRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -191,9 +219,9 @@ class AppManagerActivity : AppCompatActivity() {
             hint = "http://192.168.86.100:4466"
             isSingleLine = true
             textSize = 14f
-            setTextColor(Color.parseColor("#16232E"))
-            setHintTextColor(Color.parseColor("#64748B"))
-            setBackgroundColor(Color.parseColor("#EFF6F4"))
+            setTextColor(themed("#16232E", "#F1F5F9"))
+            setHintTextColor(themed("#64748B", "#94A3B8"))
+            setBackgroundColor(themed("#EFF6F4", "#0F172A"))
             setPadding(dp(10), dp(10), dp(10), dp(10))
         }
 
@@ -220,9 +248,9 @@ class AppManagerActivity : AppCompatActivity() {
             hint = "Search F-Droid (e.g. maps, notes)"
             isSingleLine = true
             textSize = 14f
-            setTextColor(Color.parseColor("#16232E"))
-            setHintTextColor(Color.parseColor("#64748B"))
-            setBackgroundColor(Color.parseColor("#EFF6F4"))
+            setTextColor(themed("#16232E", "#F1F5F9"))
+            setHintTextColor(themed("#64748B", "#94A3B8"))
+            setBackgroundColor(themed("#EFF6F4", "#0F172A"))
             setPadding(dp(10), dp(10), dp(10), dp(10))
         }
         val searchBtn = Button(this).apply {
@@ -235,14 +263,14 @@ class AppManagerActivity : AppCompatActivity() {
         statusBanner = TextView(this).apply {
             text = "Loading app catalog..."
             textSize = 13f
-            setTextColor(Color.parseColor("#475569"))
+            setTextColor(themed("#475569", "#CBD5E1"))
             setPadding(0, dp(8), 0, 0)
         }
 
         header.addView(title)
         header.addView(modeBadge)
         header.addView(tabRow)
-        val lockDnsBtn = Button(this).apply {
+        lockDnsBtn = Button(this).apply {
             text = "Lock DNS (permanent)"
             setOnClickListener {
                 val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
@@ -255,16 +283,43 @@ class AppManagerActivity : AppCompatActivity() {
                     .setMessage("This switches DNS to social-media blocking and cannot be undone from the app. Make sure WhatsApp/Signal signup is complete first.")
                     .setPositiveButton("Lock") { _, _ ->
                         PrivateDnsManager.lock(this@AppManagerActivity)
-                        visibility = android.view.View.GONE
+                        updateDnsUi(lockDnsBtn, softLockBtn)
                         statusBanner.text = "DNS locked: social-media blocking active permanently."
                     }
                     .setNegativeButton("Cancel", null)
                     .show()
             }
         }
-        lockDnsBtn.visibility = if (PrivateDnsManager.isLocked(this@AppManagerActivity))
-            android.view.View.GONE else android.view.View.VISIBLE
+        softLockBtn = Button(this).apply {
+            setOnClickListener {
+                val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                if (dpm?.isDeviceOwnerApp(packageName) != true) {
+                    Toast.makeText(this@AppManagerActivity, "Device Owner required", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                if (!PrivateDnsManager.isSoftLocked(this@AppManagerActivity)) {
+                    PrivateDnsManager.enableSoftLock(this@AppManagerActivity)
+                    statusBanner.text = "Soft lock enabled: social blocking active. Unlock DNS for 5 minutes when ready."
+                    updateDnsUi(lockDnsBtn, softLockBtn)
+                    return@setOnClickListener
+                }
+                val started = PrivateDnsManager.startSoftWindow(this@AppManagerActivity)
+                if (started < 0) {
+                    Toast.makeText(this@AppManagerActivity, "Cooling down — try again later", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                statusBanner.text = "DNS unlocked for $started minutes…"
+                scope.launch {
+                    delay(started * 60_000L)
+                    PrivateDnsManager.enforceDefaultDns(this@AppManagerActivity)
+                    updateDnsUi(lockDnsBtn, softLockBtn)
+                }
+                updateDnsUi(lockDnsBtn, softLockBtn)
+            }
+        }
         header.addView(lockDnsBtn)
+        header.addView(softLockBtn)
+        updateDnsUi(lockDnsBtn, softLockBtn)
         header.addView(serverRow)
         header.addView(fdroidRow)
         header.addView(statusBanner)
@@ -292,11 +347,16 @@ class AppManagerActivity : AppCompatActivity() {
         mode = newMode
         updateTabUi()
         cachedApps = emptyList()
-        if (mode == "server") {
-            fetchCatalog()
-        } else {
-            statusBanner.text = "Search F-Droid. Results are auto-filtered for social/media/distraction risk."
-            renderApps()
+        when (mode) {
+            "server" -> fetchCatalog()
+            "invite" -> {
+                statusBanner.text = "Invite friend: host the provisioning page from this phone."
+                renderInviteUi()
+            }
+            else -> {
+                statusBanner.text = "Search F-Droid. Results are auto-filtered for social/media/distraction risk."
+                renderApps()
+            }
         }
     }
 
@@ -305,6 +365,7 @@ class AppManagerActivity : AppCompatActivity() {
         fdroidRow.visibility = if (mode == "fdroid") android.view.View.VISIBLE else android.view.View.GONE
         serverTabBtn.alpha = if (mode == "server") 1f else 0.6f
         fdroidTabBtn.alpha = if (mode == "fdroid") 1f else 0.6f
+        inviteTabBtn.alpha = if (mode == "invite") 1f else 0.6f
     }
 
     private fun fetchCatalog() {
@@ -403,7 +464,7 @@ class AppManagerActivity : AppCompatActivity() {
                 "Search F-Droid above. Results auto-hide likely social/media apps."
             val empty = TextView(this).apply {
                 text = msg
-                setTextColor(Color.parseColor("#64748B"))
+                setTextColor(themed("#64748B", "#94A3B8"))
                 textSize = 14f
             }
             listContainer.addView(empty)
@@ -417,7 +478,7 @@ class AppManagerActivity : AppCompatActivity() {
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(Color.parseColor("#FFFFFF"))
+                setBackgroundColor(themed("#FFFFFF", "#1E293B"))
                 setPadding(dp(16), dp(14), dp(16), dp(14))
             }
 
@@ -425,20 +486,20 @@ class AppManagerActivity : AppCompatActivity() {
                 text = app.name
                 textSize = 17f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#16232E"))
+                setTextColor(themed("#16232E", "#F1F5F9"))
             }
 
             val pkgView = TextView(this).apply {
                 text = app.packageName
                 textSize = 12f
-                setTextColor(Color.parseColor("#0F766E"))
+                setTextColor(themed("#0F766E", "#5EEAD4"))
                 setPadding(0, dp(2), 0, dp(4))
             }
 
             val descView = TextView(this).apply {
                 text = app.description
                 textSize = 13f
-                setTextColor(Color.parseColor("#475569"))
+                setTextColor(themed("#475569", "#CBD5E1"))
             }
 
             val verText = when {
@@ -469,7 +530,7 @@ class AppManagerActivity : AppCompatActivity() {
                 val blocked = TextView(this).apply {
                     text = "Blocked by content policy: ${app.blockedReason}"
                     textSize = 12.5f
-                    setTextColor(Color.parseColor("#B91C1C"))
+                    setTextColor(themed("#B91C1C", "#FCA5A5"))
                     setPadding(0, 0, 0, dp(8))
                 }
                 card.addView(nameView)
@@ -761,6 +822,83 @@ class AppManagerActivity : AppCompatActivity() {
         if (AppBlocklist.isBlocked(this, packageName)) return "blocked by device policy"
 
         return null
+    }
+
+    private fun renderInviteUi() {
+        listContainer.removeAllViews()
+        val server = inviteServer
+        if (server == null) {
+            val startBtn = Button(this).apply {
+                text = "Start hosting (invite friend)"
+                setOnClickListener {
+                    try {
+                        inviteServer = InviteServer(this@AppManagerActivity, 8787)
+                        inviteServer?.start()
+                        statusBanner.text = "Hosting ${inviteServer?.url} — keep this phone awake and on Wi-Fi."
+                    } catch (e: Exception) {
+                        statusBanner.text = "Could not start server: ${e.message}"
+                    }
+                    renderInviteUi()
+                }
+            }
+            listContainer.addView(startBtn)
+            return
+        }
+        val qr = server.qrBitmap()
+        if (qr != null) {
+            val image = android.widget.ImageView(this).apply { setImageBitmap(qr) }
+            listContainer.addView(image, LinearLayout.LayoutParams(dp(280), dp(280)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12)
+            })
+        }
+        listContainer.addView(TextView(this).apply {
+            text = "Scan this QR with the other phone, or open ${server.url} on it.\nBoth phones must be on the same Wi-Fi; keep this phone awake."
+            setTextColor(themed("#475569", "#CBD5E1"))
+            setPadding(0, dp(4), 0, dp(12))
+        })
+        val stopBtn = Button(this).apply {
+            text = "Stop hosting"
+            setOnClickListener {
+                server.stop()
+                inviteServer = null
+                renderInviteUi()
+            }
+        }
+        listContainer.addView(stopBtn)
+    }
+
+    /** Refresh DNS lock/soft-lock button labels and enabled states from persisted state. */
+    private fun updateDnsUi(lockDnsBtn: Button, softLockBtn: Button) {
+        val now = System.currentTimeMillis()
+        if (PrivateDnsManager.isLocked(this)) {
+            lockDnsBtn.visibility = android.view.View.GONE
+            softLockBtn.visibility = android.view.View.GONE
+            return
+        }
+        lockDnsBtn.visibility = android.view.View.VISIBLE
+        softLockBtn.visibility = android.view.View.VISIBLE
+        if (!PrivateDnsManager.isSoftLocked(this)) {
+            softLockBtn.text = "Soft lock DNS"
+            softLockBtn.isEnabled = true
+            return
+        }
+        val windowEnd = PrivateDnsManager.windowEnd(this)
+        val nextAllowed = PrivateDnsManager.nextAllowed(this)
+        when {
+            now < windowEnd -> {
+                softLockBtn.text = "DNS unlocked for ${((windowEnd - now) / 60_000L) + 1} more min"
+                softLockBtn.isEnabled = false
+            }
+            now < nextAllowed -> {
+                softLockBtn.text = "Soft lock cooling down (${((nextAllowed - now) / 60_000L) + 1} min)"
+                softLockBtn.isEnabled = false
+            }
+            else -> {
+                softLockBtn.text = "Unlock DNS for ${PrivateDnsManager.useMinutes(this)} min"
+                softLockBtn.isEnabled = true
+            }
+        }
     }
 
     companion object {
