@@ -20,6 +20,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -86,6 +87,7 @@ class AppManagerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
         buildUi()
         ContextCompat.registerReceiver(
             this,
@@ -111,6 +113,14 @@ class AppManagerActivity : AppCompatActivity() {
             unregisterReceiver(installResultReceiver)
         } catch (_: Exception) {}
         super.onDestroy()
+    }
+
+    /** Pick a color for the current system theme (light or dark). */
+    private fun themed(light: String, dark: String): Int {
+        val night = resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        return Color.parseColor(if (night) dark else light)
     }
 
     private fun dp(v: Int): Int {
@@ -139,7 +149,7 @@ class AppManagerActivity : AppCompatActivity() {
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#EFF6F4"))
+            setBackgroundColor(themed("#EFF6F4", "#0F172A"))
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(
@@ -152,14 +162,14 @@ class AppManagerActivity : AppCompatActivity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(12))
-            setBackgroundColor(Color.parseColor("#FFFFFF"))
+            setBackgroundColor(themed("#FFFFFF", "#1E293B"))
         }
 
         val title = TextView(this).apply {
             text = "de-goop"
             textSize = 20f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#16232E"))
+            setTextColor(themed("#16232E", "#F1F5F9"))
         }
 
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
@@ -177,16 +187,22 @@ class AppManagerActivity : AppCompatActivity() {
 
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         serverTabBtn = Button(this).apply {
-            text = "Server APKs"
+            text = "Server"
+            textSize = 12f
+            setSingleLine(true)
             setOnClickListener { switchMode("server") }
         }
         fdroidTabBtn = Button(this).apply {
-            text = "F-Droid (Curated)"
+            text = "F-Droid"
+            textSize = 12f
+            setSingleLine(true)
             setOnClickListener { switchMode("fdroid") }
         }
         tabRow.addView(serverTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
         inviteTabBtn = Button(this).apply {
-            text = "Invite friend"
+            text = "Invite"
+            textSize = 12f
+            setSingleLine(true)
             setOnClickListener { switchMode("invite") }
         }
         tabRow.addView(fdroidTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
@@ -203,9 +219,9 @@ class AppManagerActivity : AppCompatActivity() {
             hint = "http://192.168.86.100:4466"
             isSingleLine = true
             textSize = 14f
-            setTextColor(Color.parseColor("#16232E"))
-            setHintTextColor(Color.parseColor("#64748B"))
-            setBackgroundColor(Color.parseColor("#EFF6F4"))
+            setTextColor(themed("#16232E", "#F1F5F9"))
+            setHintTextColor(themed("#64748B", "#94A3B8"))
+            setBackgroundColor(themed("#EFF6F4", "#0F172A"))
             setPadding(dp(10), dp(10), dp(10), dp(10))
         }
 
@@ -232,9 +248,9 @@ class AppManagerActivity : AppCompatActivity() {
             hint = "Search F-Droid (e.g. maps, notes)"
             isSingleLine = true
             textSize = 14f
-            setTextColor(Color.parseColor("#16232E"))
-            setHintTextColor(Color.parseColor("#64748B"))
-            setBackgroundColor(Color.parseColor("#EFF6F4"))
+            setTextColor(themed("#16232E", "#F1F5F9"))
+            setHintTextColor(themed("#64748B", "#94A3B8"))
+            setBackgroundColor(themed("#EFF6F4", "#0F172A"))
             setPadding(dp(10), dp(10), dp(10), dp(10))
         }
         val searchBtn = Button(this).apply {
@@ -247,7 +263,7 @@ class AppManagerActivity : AppCompatActivity() {
         statusBanner = TextView(this).apply {
             text = "Loading app catalog..."
             textSize = 13f
-            setTextColor(Color.parseColor("#475569"))
+            setTextColor(themed("#475569", "#CBD5E1"))
             setPadding(0, dp(8), 0, 0)
         }
 
@@ -448,7 +464,7 @@ class AppManagerActivity : AppCompatActivity() {
                 "Search F-Droid above. Results auto-hide likely social/media apps."
             val empty = TextView(this).apply {
                 text = msg
-                setTextColor(Color.parseColor("#64748B"))
+                setTextColor(themed("#64748B", "#94A3B8"))
                 textSize = 14f
             }
             listContainer.addView(empty)
@@ -462,7 +478,7 @@ class AppManagerActivity : AppCompatActivity() {
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundColor(Color.parseColor("#FFFFFF"))
+                setBackgroundColor(themed("#FFFFFF", "#1E293B"))
                 setPadding(dp(16), dp(14), dp(16), dp(14))
             }
 
@@ -470,20 +486,20 @@ class AppManagerActivity : AppCompatActivity() {
                 text = app.name
                 textSize = 17f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#16232E"))
+                setTextColor(themed("#16232E", "#F1F5F9"))
             }
 
             val pkgView = TextView(this).apply {
                 text = app.packageName
                 textSize = 12f
-                setTextColor(Color.parseColor("#0F766E"))
+                setTextColor(themed("#0F766E", "#5EEAD4"))
                 setPadding(0, dp(2), 0, dp(4))
             }
 
             val descView = TextView(this).apply {
                 text = app.description
                 textSize = 13f
-                setTextColor(Color.parseColor("#475569"))
+                setTextColor(themed("#475569", "#CBD5E1"))
             }
 
             val verText = when {
@@ -514,7 +530,7 @@ class AppManagerActivity : AppCompatActivity() {
                 val blocked = TextView(this).apply {
                     text = "Blocked by content policy: ${app.blockedReason}"
                     textSize = 12.5f
-                    setTextColor(Color.parseColor("#B91C1C"))
+                    setTextColor(themed("#B91C1C", "#FCA5A5"))
                     setPadding(0, 0, 0, dp(8))
                 }
                 card.addView(nameView)
@@ -838,7 +854,7 @@ class AppManagerActivity : AppCompatActivity() {
         }
         listContainer.addView(TextView(this).apply {
             text = "Scan this QR with the other phone, or open ${server.url} on it.\nBoth phones must be on the same Wi-Fi; keep this phone awake."
-            setTextColor(Color.parseColor("#475569"))
+            setTextColor(themed("#475569", "#CBD5E1"))
             setPadding(0, dp(4), 0, dp(12))
         })
         val stopBtn = Button(this).apply {
