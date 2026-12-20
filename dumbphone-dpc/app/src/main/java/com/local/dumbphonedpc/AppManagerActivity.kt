@@ -62,6 +62,8 @@ class AppManagerActivity : AppCompatActivity() {
     private lateinit var fdroidTabBtn: Button
     private lateinit var lockDnsBtn: Button
     private lateinit var softLockBtn: Button
+    private lateinit var inviteTabBtn: Button
+    private var inviteServer: InviteServer? = null
     private lateinit var serverRow: LinearLayout
     private lateinit var fdroidRow: LinearLayout
 
@@ -104,6 +106,7 @@ class AppManagerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         activeJob?.cancel()
+        inviteServer?.stop()
         try {
             unregisterReceiver(installResultReceiver)
         } catch (_: Exception) {}
@@ -182,7 +185,12 @@ class AppManagerActivity : AppCompatActivity() {
             setOnClickListener { switchMode("fdroid") }
         }
         tabRow.addView(serverTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
-        tabRow.addView(fdroidTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        inviteTabBtn = Button(this).apply {
+            text = "Invite friend"
+            setOnClickListener { switchMode("invite") }
+        }
+        tabRow.addView(fdroidTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        tabRow.addView(inviteTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         serverRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -323,11 +331,16 @@ class AppManagerActivity : AppCompatActivity() {
         mode = newMode
         updateTabUi()
         cachedApps = emptyList()
-        if (mode == "server") {
-            fetchCatalog()
-        } else {
-            statusBanner.text = "Search F-Droid. Results are auto-filtered for social/media/distraction risk."
-            renderApps()
+        when (mode) {
+            "server" -> fetchCatalog()
+            "invite" -> {
+                statusBanner.text = "Invite friend: host the provisioning page from this phone."
+                renderInviteUi()
+            }
+            else -> {
+                statusBanner.text = "Search F-Droid. Results are auto-filtered for social/media/distraction risk."
+                renderApps()
+            }
         }
     }
 
@@ -336,6 +349,7 @@ class AppManagerActivity : AppCompatActivity() {
         fdroidRow.visibility = if (mode == "fdroid") android.view.View.VISIBLE else android.view.View.GONE
         serverTabBtn.alpha = if (mode == "server") 1f else 0.6f
         fdroidTabBtn.alpha = if (mode == "fdroid") 1f else 0.6f
+        inviteTabBtn.alpha = if (mode == "invite") 1f else 0.6f
     }
 
     private fun fetchCatalog() {
@@ -792,6 +806,50 @@ class AppManagerActivity : AppCompatActivity() {
         if (AppBlocklist.isBlocked(this, packageName)) return "blocked by device policy"
 
         return null
+    }
+
+    private fun renderInviteUi() {
+        listContainer.removeAllViews()
+        val server = inviteServer
+        if (server == null) {
+            val startBtn = Button(this).apply {
+                text = "Start hosting (invite friend)"
+                setOnClickListener {
+                    try {
+                        inviteServer = InviteServer(this@AppManagerActivity, 8787)
+                        inviteServer?.start()
+                        statusBanner.text = "Hosting ${inviteServer?.url} — keep this phone awake and on Wi-Fi."
+                    } catch (e: Exception) {
+                        statusBanner.text = "Could not start server: ${e.message}"
+                    }
+                    renderInviteUi()
+                }
+            }
+            listContainer.addView(startBtn)
+            return
+        }
+        val qr = server.qrBitmap()
+        if (qr != null) {
+            val image = android.widget.ImageView(this).apply { setImageBitmap(qr) }
+            listContainer.addView(image, LinearLayout.LayoutParams(dp(280), dp(280)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12)
+            })
+        }
+        listContainer.addView(TextView(this).apply {
+            text = "Scan this QR with the other phone, or open ${server.url} on it.\nBoth phones must be on the same Wi-Fi; keep this phone awake."
+            setTextColor(Color.parseColor("#475569"))
+            setPadding(0, dp(4), 0, dp(12))
+        })
+        val stopBtn = Button(this).apply {
+            text = "Stop hosting"
+            setOnClickListener {
+                server.stop()
+                inviteServer = null
+                renderInviteUi()
+            }
+        }
+        listContainer.addView(stopBtn)
     }
 
     /** Refresh DNS lock/soft-lock button labels and enabled states from persisted state. */

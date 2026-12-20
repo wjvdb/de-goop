@@ -49,6 +49,13 @@ While unlocked, DNS blocks ads/porn/fake news but allows messaging so WhatsApp/S
 works. When signup is done, press **Lock DNS (permanent)** in de-goop to also block social
 media sites everywhere. The lock is one-way.
 
+## Invite a friend (no computer needed)
+
+de-goop can host the provisioning page **on the phone itself**. Open de-goop →
+**Invite friend** tab → **Start hosting**. It shows a QR code and a local URL; the other
+phone (same Wi-Fi) can scan the QR during setup, or open the URL to download the app
+directly. Tap **Stop hosting** when done. The host phone must stay awake while hosting.
+
 ## Updating
 
 Re-run the setup script any time — it re-signs and restarts the server. On the phone, open
