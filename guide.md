@@ -1,0 +1,76 @@
+# de-goop — quick start
+
+de-goop turns an Android phone into a locked-down "dumbphone" using a Device Owner MDM.
+One command sets up the server on your computer; then you enroll the phone with a QR code.
+
+## What you need
+
+- **Python 3** and a **JDK** (Java 17+, includes `keytool`)
+- A Windows, macOS, or Linux computer that will stay on the same Wi-Fi network as the phone
+
+That's it. The setup script handles everything else: it downloads the Android build tools,
+generates your own signing key, signs the app, starts the server, and opens the browser for you.
+
+## One-time setup
+
+**macOS / Linux:**
+
+```bash
+curl -LO https://github.com/wjvdb/de-goop/releases/latest/download/setup.sh
+chmod +x setup.sh
+./setup.sh
+```
+
+**Windows (PowerShell):**
+
+```powershell
+iwr -useb https://github.com/wjvdb/de-goop/releases/latest/download/setup.ps1 -OutFile setup.ps1
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+```
+
+The script will:
+
+1. Create `~/de-goop-mdm/` (or `%USERPROFILE%\de-goop-mdm`) and generate a **new signing key** for you.
+2. Download and sign the de-goop app (`dumbphone-dpc.apk`).
+3. Start the provisioning server on **port 4466**.
+4. **Open your browser** to `http://localhost:4466` — the QR code is there.
+
+Keep this computer on and connected to the same Wi-Fi as the phone while enrolling.
+
+## Enroll the phone
+
+1. **Factory reset** the phone (or use a fresh one) so it shows the welcome/setup screen.
+2. On the welcome screen, tap the title area **6 times quickly** to open the QR setup camera.
+3. Connect to Wi-Fi, then **scan the QR code** shown in your browser.
+4. The phone downloads de-goop, becomes Device Owner, and locks down.
+
+After enrollment, open **de-goop** on the phone to browse and install available apps.
+While unlocked, DNS blocks ads/porn/fake news but allows messaging so WhatsApp/Signal signup
+works. When signup is done, press **Lock DNS (permanent)** in de-goop to also block social
+media sites everywhere. The lock is one-way.
+
+## Updating
+
+Re-run the setup script any time — it re-signs and restarts the server. On the phone, open
+de-goop and use **Update** to install the newest version in place.
+
+## Configuration (optional)
+
+Environment variables customize locations:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DEGOOP_HOME` | `~/de-goop-mdm` | Data dir: APK, keys, `apks/`, logs |
+| `MDM_PORT` | `4466` | Server port |
+| `ANDROID_HOME` | auto-detected | Android SDK, used for `aapt2`/`apksigner` |
+
+Drop extra APKs (or folders with `base.apk` + splits) into `$DEGOOP_HOME/apks/` and they
+appear in de-goop's app list.
+
+## Security notes
+
+- Your signing key is generated locally and never leaves your machine. Keep
+  `$DEGOOP_HOME/degoop-release.jks` safe — it signs all future updates.
+- The server is a plain HTTP server on your LAN; don't expose port 4466 to the internet.
+- `DISALLOW_FACTORY_RESET` and `DISALLOW_DEBUGGING_FEATURES` are enforced after enrollment;
+  recovery-mode wipe still works if you ever need to reset the phone.

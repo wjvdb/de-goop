@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">de-goop</string>
+    <string name="app_manager_name">de-goop</string>
+    <string name="admin_label">de-goop Device Admin</string>
+    <string name="admin_description">Enforces minimalist app denylist, private DNS, and managed app installs.</string>
+</resources>

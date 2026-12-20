@@ -1,0 +1,18 @@
+# Signing material — never commit
+*.jks
+*.keystore
+*.apk
+local.properties
+
+# Build outputs
+.gradle/
+build/
+app/build/
+
+# Downloaded blocklist (fetched by HostsSyncWorker / build step)
+hosts-baseline.txt
+dumbphone-dpc/app/src/main/assets/hosts.txt
+
+# Runtime artifacts
+*.zip
+server.log
