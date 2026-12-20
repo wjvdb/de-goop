@@ -1,0 +1,771 @@
+package com.local.dumbphonedpc
+
+import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Manages local APK installs and self-updates via Device Owner PackageInstaller. */
+class AppManagerActivity : AppCompatActivity() {
+
+    /** One APK file inside a split bundle (base + config splits installed in one session). */
+    private data class ApkFile(val name: String, val url: String, val sha256: String)
+
+    private data class ManagedApp(
+        val name: String,
+        val packageName: String,
+        val versionCode: Long,
+        val versionName: String,
+        val sizeMb: String,
+        val sha256: String,
+        val downloadUrl: String,
+        val description: String,
+        val source: String = "server",
+        val blockedReason: String? = null,
+        val apkFiles: List<ApkFile> = emptyList()
+    )
+
+    private lateinit var serverInput: EditText
+    private lateinit var searchInput: EditText
+    private lateinit var statusBanner: TextView
+    private lateinit var listContainer: LinearLayout
+    private lateinit var serverTabBtn: Button
+    private lateinit var fdroidTabBtn: Button
+    private lateinit var serverRow: LinearLayout
+    private lateinit var fdroidRow: LinearLayout
+
+    private val scope = CoroutineScope(Dispatchers.Main)
+    private var activeJob: Job? = null
+    private var busyPackage: String? = null
+    private var busyLabel: String = ""
+    private var cachedApps: List<ManagedApp> = emptyList()
+    private var mode: String = "server"
+
+    private val installResultReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val msg = intent.getStringExtra(InstallResultReceiver.EXTRA_MESSAGE) ?: "Done"
+            busyPackage = null
+            busyLabel = ""
+            statusBanner.text = msg
+            renderApps()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        buildUi()
+        ContextCompat.registerReceiver(
+            this,
+            installResultReceiver,
+            IntentFilter(InstallResultReceiver.ACTION_INSTALL_RESULT),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        fetchCatalog()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (cachedApps.isNotEmpty()) {
+            renderApps()
+        }
+    }
+
+    override fun onDestroy() {
+        activeJob?.cancel()
+        try {
+            unregisterReceiver(installResultReceiver)
+        } catch (_: Exception) {}
+        super.onDestroy()
+    }
+
+    private fun dp(v: Int): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            v.toFloat(),
+            resources.displayMetrics
+        ).toInt()
+    }
+
+    private fun prefs() = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun savedServerUrl(): String {
+        return prefs().getString(KEY_SERVER_URL, DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL
+    }
+
+    private fun normalizeBaseUrl(raw: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            trimmed
+        } else {
+            "http://$trimmed"
+        }
+    }
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#EFF6F4"))
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(12))
+            setBackgroundColor(Color.parseColor("#FFFFFF"))
+        }
+
+        val title = TextView(this).apply {
+            text = "de-goop"
+            textSize = 20f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#16232E"))
+        }
+
+        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+        val isDo = dpm?.isDeviceOwnerApp(packageName) == true
+        val modeBadge = TextView(this).apply {
+            text = if (isDo) {
+                "Device Owner active — silent installs enabled. Social/media apps and third-party browsers are blocked; the browser filters sites locally."
+            } else {
+                "Standard mode (not Device Owner). App blocking is limited without device owner privileges."
+            }
+            textSize = 13f
+            setTextColor(Color.parseColor(if (isDo) "#047857" else "#B91C1C"))
+            setPadding(0, dp(4), 0, dp(10))
+        }
+
+        val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        serverTabBtn = Button(this).apply {
+            text = "Server APKs"
+            setOnClickListener { switchMode("server") }
+        }
+        fdroidTabBtn = Button(this).apply {
+            text = "F-Droid (Curated)"
+            setOnClickListener { switchMode("fdroid") }
+        }
+        tabRow.addView(serverTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        tabRow.addView(fdroidTabBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        serverRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, 0)
+        }
+
+        serverInput = EditText(this).apply {
+            setText(savedServerUrl())
+            hint = "http://192.168.86.100:4466"
+            isSingleLine = true
+            textSize = 14f
+            setTextColor(Color.parseColor("#16232E"))
+            setHintTextColor(Color.parseColor("#64748B"))
+            setBackgroundColor(Color.parseColor("#EFF6F4"))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+
+        val refreshBtn = Button(this).apply {
+            text = "Refresh"
+            setOnClickListener {
+                val clean = normalizeBaseUrl(serverInput.text.toString())
+                serverInput.setText(clean)
+                prefs().edit().putString(KEY_SERVER_URL, clean).apply()
+                fetchCatalog()
+            }
+        }
+
+        serverRow.addView(serverInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        serverRow.addView(refreshBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        fdroidRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, 0)
+            visibility = android.view.View.GONE
+        }
+        searchInput = EditText(this).apply {
+            hint = "Search F-Droid (e.g. maps, notes)"
+            isSingleLine = true
+            textSize = 14f
+            setTextColor(Color.parseColor("#16232E"))
+            setHintTextColor(Color.parseColor("#64748B"))
+            setBackgroundColor(Color.parseColor("#EFF6F4"))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        val searchBtn = Button(this).apply {
+            text = "Search"
+            setOnClickListener { searchFdroid(searchInput.text.toString()) }
+        }
+        fdroidRow.addView(searchInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        fdroidRow.addView(searchBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        statusBanner = TextView(this).apply {
+            text = "Loading app catalog..."
+            textSize = 13f
+            setTextColor(Color.parseColor("#475569"))
+            setPadding(0, dp(8), 0, 0)
+        }
+
+        header.addView(title)
+        header.addView(modeBadge)
+        header.addView(tabRow)
+        val lockDnsBtn = Button(this).apply {
+            text = "Lock DNS (permanent)"
+            setOnClickListener {
+                val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                if (dpm?.isDeviceOwnerApp(packageName) != true) {
+                    Toast.makeText(this@AppManagerActivity, "Device Owner required", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                androidx.appcompat.app.AlertDialog.Builder(this@AppManagerActivity)
+                    .setTitle("Lock DNS permanently?")
+                    .setMessage("This switches DNS to social-media blocking and cannot be undone from the app. Make sure WhatsApp/Signal signup is complete first.")
+                    .setPositiveButton("Lock") { _, _ ->
+                        PrivateDnsManager.lock(this@AppManagerActivity)
+                        visibility = android.view.View.GONE
+                        statusBanner.text = "DNS locked: social-media blocking active permanently."
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
+        lockDnsBtn.visibility = if (PrivateDnsManager.isLocked(this@AppManagerActivity))
+            android.view.View.GONE else android.view.View.VISIBLE
+        header.addView(lockDnsBtn)
+        header.addView(serverRow)
+        header.addView(fdroidRow)
+        header.addView(statusBanner)
+
+        listContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(24))
+        }
+
+        val scroll = ScrollView(this).apply {
+            addView(listContainer, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+
+        root.addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        setContentView(root)
+        ViewCompat.requestApplyInsets(root)
+        updateTabUi()
+    }
+
+    private fun switchMode(newMode: String) {
+        mode = newMode
+        updateTabUi()
+        cachedApps = emptyList()
+        if (mode == "server") {
+            fetchCatalog()
+        } else {
+            statusBanner.text = "Search F-Droid. Results are auto-filtered for social/media/distraction risk."
+            renderApps()
+        }
+    }
+
+    private fun updateTabUi() {
+        serverRow.visibility = if (mode == "server") android.view.View.VISIBLE else android.view.View.GONE
+        fdroidRow.visibility = if (mode == "fdroid") android.view.View.VISIBLE else android.view.View.GONE
+        serverTabBtn.alpha = if (mode == "server") 1f else 0.6f
+        fdroidTabBtn.alpha = if (mode == "fdroid") 1f else 0.6f
+    }
+
+    private fun fetchCatalog() {
+        val baseUrl = normalizeBaseUrl(serverInput.text.toString())
+        statusBanner.text = "Fetching $baseUrl/api/apps..."
+
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            try {
+                val apps = withContext(Dispatchers.IO) {
+                    val conn = URL("$baseUrl/api/apps").openConnection() as HttpURLConnection
+                    conn.connectTimeout = 8000
+                    conn.readTimeout = 10000
+                    conn.requestMethod = "GET"
+                    if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                        throw IllegalStateException("Server returned HTTP ${conn.responseCode}")
+                    }
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(body)
+                    val arr = json.getJSONArray("apps")
+                    List(arr.length()) { idx ->
+                        val o = arr.getJSONObject(idx)
+                        val apkFiles = if (o.has("apks")) {
+                            val apkArr = o.getJSONArray("apks")
+                            List(apkArr.length()) { k ->
+                                val f = apkArr.getJSONObject(k)
+                                ApkFile(
+                                    name = f.getString("name"),
+                                    url = f.getString("url"),
+                                    sha256 = f.optString("sha256", "")
+                                )
+                            }
+                        } else emptyList()
+                        ManagedApp(
+                            name = o.optString("name", o.optString("label")),
+                            packageName = o.getString("packageName"),
+                            versionCode = o.getLong("versionCode"),
+                            versionName = o.optString("versionName", "1.0"),
+                            sizeMb = o.optString("sizeMb", "?"),
+                            sha256 = o.optString("sha256", ""),
+                            downloadUrl = o.getString("downloadUrl"),
+                            description = o.optString("description", ""),
+                            apkFiles = apkFiles
+                        )
+                    }
+                }
+                cachedApps = apps
+                statusBanner.text = "${apps.size} app(s) available from $baseUrl"
+                renderApps()
+            } catch (e: Exception) {
+                statusBanner.text = "Could not reach $baseUrl (${e.message})"
+                renderApps()
+            }
+        }
+    }
+
+    private fun installedVersionCode(pkg: String): Long? {
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(pkg, 0)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        }
+    }
+
+    private fun installedVersionName(pkg: String): String? {
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(pkg, 0)
+            }
+            info.versionName
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        }
+    }
+
+    private fun renderApps() {
+        listContainer.removeAllViews()
+        if (cachedApps.isEmpty()) {
+            val msg = if (mode == "server")
+                "No apps loaded yet. Verify your PC IP/port (4466) and tap Refresh."
+            else
+                "Search F-Droid above. Results auto-hide likely social/media apps."
+            val empty = TextView(this).apply {
+                text = msg
+                setTextColor(Color.parseColor("#64748B"))
+                textSize = 14f
+            }
+            listContainer.addView(empty)
+            return
+        }
+
+        for (app in cachedApps) {
+            val installedCode = installedVersionCode(app.packageName)
+            val installedName = installedVersionName(app.packageName)
+            val isThisBusy = busyPackage == app.packageName
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(Color.parseColor("#FFFFFF"))
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+            }
+
+            val nameView = TextView(this).apply {
+                text = app.name
+                textSize = 17f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#16232E"))
+            }
+
+            val pkgView = TextView(this).apply {
+                text = app.packageName
+                textSize = 12f
+                setTextColor(Color.parseColor("#0F766E"))
+                setPadding(0, dp(2), 0, dp(4))
+            }
+
+            val descView = TextView(this).apply {
+                text = app.description
+                textSize = 13f
+                setTextColor(Color.parseColor("#475569"))
+            }
+
+            val verText = when {
+                mode == "fdroid" && installedCode == null ->
+                    "Not installed  •  F-Droid suggested v${app.versionName} (${app.versionCode})"
+                mode == "fdroid" && installedCode != null ->
+                    "Installed: v$installedName ($installedCode)  •  F-Droid: v${app.versionName} (${app.versionCode})"
+                installedCode == null ->
+                    "Not installed  •  Server: v${app.versionName} (${app.versionCode})  •  ${app.sizeMb} MB"
+                app.versionCode > installedCode ->
+                    "Installed: v$installedName ($installedCode)  →  Update: v${app.versionName} (${app.versionCode})  •  ${app.sizeMb} MB"
+                else ->
+                    "Installed: v$installedName ($installedCode)  •  Up to date  •  ${app.sizeMb} MB"
+            }
+
+            val verView = TextView(this).apply {
+                text = verText
+                textSize = 12.5f
+                setTextColor(
+                    Color.parseColor(
+                        if (installedCode != null && app.versionCode > installedCode) "#B45309" else "#64748B"
+                    )
+                )
+                setPadding(0, dp(6), 0, dp(10))
+            }
+
+            if (app.blockedReason != null) {
+                val blocked = TextView(this).apply {
+                    text = "Blocked by content policy: ${app.blockedReason}"
+                    textSize = 12.5f
+                    setTextColor(Color.parseColor("#B91C1C"))
+                    setPadding(0, 0, 0, dp(8))
+                }
+                card.addView(nameView)
+                card.addView(pkgView)
+                if (app.description.isNotBlank()) card.addView(descView)
+                card.addView(verView)
+                card.addView(blocked)
+                listContainer.addView(card, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(12) })
+                continue
+            }
+
+            val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+            val installBtn = Button(this).apply {
+                text = when {
+                    isThisBusy -> busyLabel.ifBlank { "Working..." }
+                    installedCode == null -> "Install"
+                    app.versionCode > installedCode -> "Update"
+                    else -> "Reinstall"
+                }
+                isEnabled = busyPackage == null
+                setOnClickListener { startInstall(app) }
+            }
+            btnRow.addView(installBtn)
+
+            if (installedCode != null) {
+                val launchIntent = packageManager.getLaunchIntentForPackage(app.packageName)
+                if (launchIntent != null && app.packageName != packageName) {
+                    val openBtn = Button(this).apply {
+                        text = "Open"
+                        setOnClickListener {
+                            try { startActivity(launchIntent) } catch (_: Exception) {
+                                Toast.makeText(this@AppManagerActivity, "Could not launch ${app.name}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    btnRow.addView(openBtn, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = dp(8) })
+                }
+            }
+
+            card.addView(nameView)
+            card.addView(pkgView)
+            if (app.description.isNotBlank()) card.addView(descView)
+            card.addView(verView)
+            card.addView(btnRow)
+
+            listContainer.addView(card, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) })
+        }
+    }
+
+    private fun startInstall(app: ManagedApp) {
+        if (AppBlocklist.isBlocked(this, app.packageName)) {
+            Toast.makeText(this, "Blocked by policy: ${app.packageName}", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val reason = app.blockedReason ?: moderationReason(app.name, app.packageName, app.description)
+        if (reason != null) {
+            Toast.makeText(this, "Blocked by content policy: $reason", Toast.LENGTH_LONG).show()
+            return
+        }
+        busyPackage = app.packageName
+        busyLabel = "Starting..."
+        statusBanner.text = "Installing ${app.name}..."
+        renderApps()
+
+        scope.launch {
+            try {
+                val resolved = if (mode == "fdroid") {
+                    withContext(Dispatchers.IO) { resolveFdroidDownload(app) }
+                } else app
+                val reason2 = resolved.blockedReason ?: moderationReason(resolved.name, resolved.packageName, resolved.description)
+                if (reason2 != null) {
+                    throw SecurityException("Blocked by content policy: $reason2")
+                }
+                val files = if (resolved.apkFiles.isNotEmpty()) {
+                    resolved.apkFiles.map { InstallableApk(it.name, it.url, it.sha256) }
+                } else {
+                    listOf(InstallableApk("base.apk", resolved.downloadUrl, resolved.sha256))
+                }
+                ApkInstaller.downloadAndInstall(
+                    context = applicationContext,
+                    packageName = resolved.packageName,
+                    files = files,
+                    onProgress = { label ->
+                        busyLabel = label
+                        statusBanner.text = "${app.name}: $label"
+                        renderApps()
+                    }
+                )
+                // commit() returned: the system installer now owns the session. For self-updates
+                // the process is killed mid-install, so this banner is the last thing shown —
+                // success/failure arrives via InstallResultReceiver toast (and app restart).
+                busyPackage = null
+                busyLabel = ""
+                statusBanner.text =
+                    "${app.name}: committed to system installer — wait ~30s, a toast will confirm"
+                renderApps()
+            } catch (e: Exception) {
+                busyPackage = null
+                busyLabel = ""
+                statusBanner.text = "Failed ${app.name}: ${e.message}"
+                Toast.makeText(this@AppManagerActivity, statusBanner.text, Toast.LENGTH_LONG).show()
+                renderApps()
+            }
+        }
+    }
+
+    private fun searchFdroid(query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            Toast.makeText(this, "Enter a search term", Toast.LENGTH_SHORT).show()
+            return
+        }
+        activeJob?.cancel()
+        statusBanner.text = "Searching F-Droid for \"$q\"..."
+        activeJob = scope.launch {
+            try {
+                val apps = withContext(Dispatchers.IO) {
+                    val url = "https://search.f-droid.org/api/search_apps?q=" + java.net.URLEncoder.encode(q, "UTF-8")
+                    val conn = URL(url).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 10000
+                    conn.readTimeout = 15000
+                    conn.requestMethod = "GET"
+                    conn.setRequestProperty("User-Agent", "DumbphoneMDM/1.0")
+                    if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                        throw IllegalStateException("Search HTTP ${conn.responseCode}")
+                    }
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val root = JSONObject(body)
+                    val arr = root.optJSONArray("apps") ?: org.json.JSONArray()
+                    val out = mutableListOf<ManagedApp>()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val name = o.optString("name", "").trim()
+                        val summary = o.optString("summary", "").trim()
+                        val pkgUrl = o.optString("url", "")
+                        val pkg = pkgUrl.substringAfterLast('/').trim()
+                        if (pkg.isBlank() || !pkg.contains('.')) continue
+                        val reason = moderationReason(name, pkg, summary)
+                        if (reason != null) continue
+                        out.add(
+                            ManagedApp(
+                                name = name.ifBlank { pkg },
+                                packageName = pkg,
+                                versionCode = 0L,
+                                versionName = "?",
+                                sizeMb = "?",
+                                sha256 = "",
+                                downloadUrl = "",
+                                description = summary,
+                                source = "fdroid",
+                                blockedReason = null
+                            )
+                        )
+                    }
+                    out
+                }
+                val total = apps.size
+                cachedApps = apps
+                statusBanner.text = "${apps.size} allowed result(s) shown (social/media results filtered out)."
+                renderApps()
+            } catch (e: Exception) {
+                statusBanner.text = "F-Droid search failed: ${e.message}"
+                renderApps()
+            }
+        }
+    }
+
+    private fun resolveFdroidDownload(app: ManagedApp): ManagedApp {
+        val conn = URL("https://f-droid.org/api/v1/packages/${app.packageName}").openConnection() as HttpURLConnection
+        conn.connectTimeout = 10000
+        conn.readTimeout = 15000
+        conn.requestMethod = "GET"
+        conn.setRequestProperty("User-Agent", "DumbphoneMDM/1.0")
+        if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+            throw IllegalStateException("F-Droid package lookup HTTP ${conn.responseCode}")
+        }
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        val json = JSONObject(body)
+        val suggested = json.optLong("suggestedVersionCode", -1L)
+        val packages = json.optJSONArray("packages")
+        var versionName = app.versionName
+        var versionCode = suggested
+        if (packages != null) {
+            for (i in 0 until packages.length()) {
+                val p = packages.getJSONObject(i)
+                if (p.optLong("versionCode", -1L) == suggested) {
+                    versionName = p.optString("versionName", versionName)
+                    break
+                }
+            }
+            if (versionCode <= 0L && packages.length() > 0) {
+                val p = packages.getJSONObject(0)
+                versionCode = p.optLong("versionCode", 0L)
+                versionName = p.optString("versionName", versionName)
+            }
+        }
+        if (versionCode <= 0L) throw IllegalStateException("No installable version found")
+
+        // Best-effort metadata moderation from fdroiddata YAML (categories/antifeatures).
+        val metaReason = fetchFdroidMetadataReason(app.packageName, app.name, app.description)
+        val finalReason = app.blockedReason ?: metaReason ?: moderationReason(app.name, app.packageName, app.description)
+        if (finalReason != null) {
+            return app.copy(versionCode = versionCode, versionName = versionName, blockedReason = finalReason)
+        }
+
+        val downloadUrl = "https://f-droid.org/repo/${app.packageName}_$versionCode.apk"
+        return app.copy(versionCode = versionCode, versionName = versionName, downloadUrl = downloadUrl, blockedReason = null)
+    }
+
+    private fun fetchFdroidMetadataReason(packageName: String, name: String, summary: String): String? {
+        return try {
+            val conn = URL("https://gitlab.com/fdroid/fdroiddata/-/raw/master/metadata/$packageName.yml").openConnection() as HttpURLConnection
+            conn.connectTimeout = 8000
+            conn.readTimeout = 10000
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("User-Agent", "DumbphoneMDM/1.0")
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
+            val text = conn.inputStream.bufferedReader().use { it.readText().take(20000) }
+            val categories = Regex("(?m)^Categories:\\s*\\n((?:\\s*-.*\\n)+)").find(text)?.groupValues?.get(1).orEmpty()
+            val anti = Regex("(?m)^AntiFeatures:.*?(?=^[A-Za-z]|\\z)", RegexOption.DOT_MATCHES_ALL).find(text)?.value.orEmpty()
+            moderationReason(name, packageName, summary, categories + "\n" + anti)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun moderationReason(name: String, packageName: String, summary: String, extraMetadata: String = ""): String? {
+        val hay = "$name $packageName $summary $extraMetadata".lowercase()
+
+        val hardPackages = listOf(
+            "youtube", "instagram", "facebook", "tiktok", "snapchat", "reddit", "twitter", "x.android",
+            "pinterest", "tumblr", "twitch", "bereal", "linkedin", "threads", "bluesky", "mastodon",
+            "discord", "telegram", "whatsapp", "netflix", "spotify", "primevideo", "hulu"
+        )
+        // only block clear social/video/media-distraction packages by package tokens; be careful not to overblock.
+        val pkg = packageName.lowercase()
+        val hardPkgHits = listOf(
+            "youtube", "tiktok", "musically", "instagram", "facebook", "snapchat", "xiaohongshu", "rednote",
+            "reddit", "twitter", "pinterest", "tumblr", "twitch", "bereal", "linkedin",
+            "threads", "bsky", "bluesky", "shortvideo", "reels", "likee", "kwai", "douyin",
+            "netflix", "disney", "hulu", "hbomax", "primevideo", "peacock", "crunchyroll", "tubitv", "pluto",
+            "rumble", "bigo", "livu", "azar", "tango", "trovo",
+            "flipboard", "smartnews", "newsbreak", "inshorts", "dailyhunt", "googlequicksearchbox",
+            "temu", "shein", "aliexpress", "wish", "dhgate", "banggood", "joom", "lazada", "shopcider",
+            "tinder", "hinge", "bumble", "grindr", "badoo", "okcupid", "happn", "feeld", "taimi", "yubo", "wizz",
+            "polymarket", "draftkings", "fanduel", "bet365", "betmgm", "caesars", "unibet", "stake",
+            "genshin", "honkai", "roblox", "clashofclans", "clashroyale", "coinmaster", "slotomania", "pokemongo",
+            "character.ai", "replika", "kindroid", "janitor", "crushon", "polybuzz", "talkie",
+            "duolingo", "headway", "blinkist", "shortform", "deepstash", "strava", "sweatcoin"
+        )
+        if (hardPkgHits.any { pkg.contains(it) || hay.contains(it) }) return "social/video app package"
+
+        val blockedKeywords = listOf(
+            "social network", "social media", "short video", "short-form video", "reels", "tiktok", "douyin", "kuaishou",
+            "instagram", "facebook", "youtube", "snapchat", "pinterest", "bereal", "twitch", "rumble", "kick streaming",
+            "video streaming", "streaming video", "livestream", "live stream", "drama shorts", "short drama", "vertical drama",
+            "porn", "adult", "gambling", "casino", "sports betting", "sportsbook", "betting", "dating", "hookup",
+            "nsfw", "imageboard", "infinite scroll", "messenger for facebook",
+            "news aggregator", "newsfeed", "news feed", "shopping", "marketplace", "cheap deals",
+            "ai companion", "chatbot companion", "roleplay ai", "microlearning", "brain training", "habit tracker"
+        )
+        for (k in blockedKeywords) {
+            if (hay.contains(k)) return "matches blocked keyword: $k"
+        }
+
+        val blockedCategories = listOf("social network", "online media player", "multimedia")
+        for (c in blockedCategories) {
+            if (extraMetadata.lowercase().contains(c) && (hay.contains("video") || hay.contains("social") || hay.contains("fediverse") || hay.contains("youtube") || hay.contains("stream") || hay.contains("chat"))) {
+                return "matches blocked media/social category"
+            }
+        }
+
+        // Heuristic: youtube frontends / fediverse / media clients often declare NonFreeNet + video-ish names
+        if (hay.contains("newpipe") || hay.contains("libretube") || hay.contains("invidious") || hay.contains("piped")) {
+            return "video/social frontend"
+        }
+        if (hay.contains("fediverse") || hay.contains("mastodon") || hay.contains("lemmy") || hay.contains("pleroma")) {
+            return "social/fediverse client"
+        }
+
+        // If app is already denied by DPC denylist/browser rule, block.
+        if (AppBlocklist.isBlocked(this, packageName)) return "blocked by device policy"
+
+        return null
+    }
+
+    companion object {
+        private const val PREFS_NAME = "mdm_apps"
+        private const val KEY_SERVER_URL = "server_url"
+        private const val DEFAULT_SERVER_URL = "http://192.168.86.100:4466"
+    }
+}
