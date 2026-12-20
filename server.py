@@ -2,7 +2,7 @@
 """
 Local MDM Provisioning & Managed APK Server (port 4466).
 
-Serves the signed Dumbphone DPC APK, Kreving APK (~/kreving-stack/dist/kreving.apk),
+Serves the signed Dumbphone DPC APK,
 any drop-in APKs in ~/dumbphone-mdm/apks/, the /api/apps catalog for the on-device
 Device Owner APK manager, and the Android Enterprise provisioning QR webpage.
 """
@@ -28,14 +28,12 @@ from pathlib import Path
 # All locations are configurable via environment variables so the server runs on
 # any machine (Linux, macOS, Windows) without code changes:
 #   DEGOOP_HOME     - data directory (APK, apks/, hosts, QR artifacts)
-#   KREVING_APK_PATH- optional Kreving APK location
 #   ANDROID_HOME    - Android SDK location, used to find aapt2/apksigner
 #   AAPT2_BIN / APKSIGNER_BIN - explicit tool paths override everything
 import shutil
 
 BASE_DIR = Path(os.environ.get("DEGOOP_HOME", str(Path.home() / "de-goop-mdm")))
 APK_PATH = BASE_DIR / "dumbphone-dpc.apk"
-KREVING_APK_PATH = Path(os.environ.get("KREVING_APK_PATH", str(BASE_DIR / "apks" / "kreving.apk")))
 EXTRA_APKS_DIR = BASE_DIR / "apks"
 HOSTS_PATH = BASE_DIR / "hosts-baseline.txt"
 PROVISIONING_JSON_PATH = BASE_DIR / "provisioning.json"
@@ -159,16 +157,10 @@ def build_managed_apk_entries(base_url: str) -> list[dict[str, object]]:
             "/dumbphone-dpc.apk",
             "Device Owner policy enforcer, filtered WebView browser, and MDM Apps manager",
         ),
-        (
-            "Kreving",
-            KREVING_APK_PATH,
-            "/apks/kreving.apk",
-            "Local Kreving client (~/kreving-stack/dist/kreving.apk)",
-        ),
     ]
     if EXTRA_APKS_DIR.is_dir():
         for extra in sorted(EXTRA_APKS_DIR.glob("*.apk")):
-            if extra.name in ("dumbphone-dpc.apk", "kreving.apk"):
+            if extra.name == "dumbphone-dpc.apk":
                 continue
             sources.append(
                 (
@@ -246,8 +238,6 @@ def resolve_apk_path(request_path: str) -> Path | None:
     """Map an HTTP APK path to an approved local APK file."""
     if request_path == "/dumbphone-dpc.apk":
         return APK_PATH if APK_PATH.is_file() else None
-    if request_path in ("/apks/kreving.apk", "/kreving.apk"):
-        return KREVING_APK_PATH if KREVING_APK_PATH.is_file() else None
     if request_path.startswith("/apks/") and EXTRA_APKS_DIR.is_dir():
         rel_parts = [urllib.parse.unquote(p) for p in request_path[len("/apks/"):].split("/")]
         if any(part in ("", ".", "..") or "/" in part or "\\" in part for part in rel_parts):
@@ -739,7 +729,7 @@ def render_index_html(
         <div class="card">
           <h2>How to Scan &amp; Lock the Phone</h2>
           <div class="callout">
-            <strong>Important:</strong> Android only allows QR Device Owner lockdown from a <strong>factory-reset Welcome screen</strong>. Once enrolled, open the <strong>MDM Apps</strong> icon on the phone to update the browser/DPC in-place and install/update <strong>Kreving</strong> silently without wiping.
+            <strong>Important:</strong> Android only allows QR Device Owner lockdown from a <strong>factory-reset Welcome screen</strong>. Once enrolled, open the <strong>MDM Apps</strong> icon on the phone to update the browser/DPC in-place and install other apps silently without wiping.
           </div>
           <ol class="steps">
             <li><strong>Factory reset</strong> the Android phone so it starts at the initial <strong>Welcome / Start</strong> setup screen.</li>
@@ -888,7 +878,7 @@ class ProvisioningHandler(BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         apk_file = resolve_apk_path(parsed.path)
-        if parsed.path == "/dumbphone-dpc.apk" or parsed.path.startswith("/apks/") or parsed.path == "/kreving.apk":
+        if parsed.path == "/dumbphone-dpc.apk" or parsed.path.startswith("/apks/"):
             if apk_file is None:
                 self.send_error(HTTPStatus.NOT_FOUND, "APK not found")
                 return

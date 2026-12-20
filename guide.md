@@ -63,7 +63,6 @@ Environment variables customize locations:
 | `DEGOOP_HOME` | `~/de-goop-mdm` | Data dir: APK, keys, `apks/`, logs |
 | `MDM_PORT` | `4466` | Server port |
 | `ANDROID_HOME` | auto-detected | Android SDK, used for `aapt2`/`apksigner` |
-| `KREVING_APK_PATH` | `$DEGOOP_HOME/apks/kreving.apk` | Optional Kreving APK |
 
 Drop extra APKs (or folders with `base.apk` + splits) into `$DEGOOP_HOME/apks/` and they
 appear in de-goop's app list.
