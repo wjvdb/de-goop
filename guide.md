@@ -44,7 +44,7 @@ Keep this computer on and connected to the same Wi-Fi as the phone while enrolli
 3. Connect to Wi-Fi, then **scan the QR code** shown in your browser.
 4. The phone downloads de-goop, becomes Device Owner, and locks down.
 
-After enrollment, open **de-goop** on the phone to install apps (FOSS Browser, Spotify, etc.).
+After enrollment, open **de-goop** on the phone to browse and install available apps.
 While unlocked, DNS blocks ads/porn/fake news but allows messaging so WhatsApp/Signal signup
 works. When signup is done, press **Lock DNS (permanent)** in de-goop to also block social
 media sites everywhere. The lock is one-way.
