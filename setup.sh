@@ -242,6 +242,54 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
     log "WARNING: Could not install qemu-user-static. Build-tools will fail on ARM64."
     log "  Manual fix: sudo apt-get install -y qemu-user-static"
   fi
+
+  # qemu-x86_64-static needs the x86_64 dynamic linker (/lib64/ld-linux-x86-64.so.2)
+  # on the host filesystem.  noble-ports doesn't provide libc6:amd64, so we download
+  # the linker directly from the Ubuntu amd64 archives and extract it.
+  if [[ -n "$QEMU_X86" && ! -e /lib64/ld-linux-x86-64.so.2 ]]; then
+    log "x86_64 linker missing; downloading from Ubuntu archives..."
+
+    # Detect the system's glibc version from the ARM64 ld-linux-aarch64.so.1 file.
+    GLIBC_MAJOR=""
+    for LD_PATH in /lib64/ld-linux-aarch64.so.1 /lib/ld-linux-aarch64.so.1; do
+      if [[ -x "$LD_PATH" ]]; then
+        GLIBC_MAJOR="$($LD_PATH --version 2>&1 | grep -oP 'GLIBC [0-9]+\.[0-9]+' | awk '{print $2}' || true)"
+        break
+      fi
+    done
+    # Noble (24.04) default is glibc 2.39.
+    [[ -z "$GLIBC_MAJOR" ]] && GLIBC_MAJOR="2.39"
+
+    # Download the x86_64 libc6 deb and extract the linker.
+    LIBC6_DEB="libc6_${GLIBC_MAJOR}-0ubuntu2_amd64.deb"
+    LIBC6_URL="http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/$LIBC6_DEB"
+    if curl -fSL -o /tmp/degoop-libc6.deb "$LIBC6_URL" 2>/dev/null && \
+       file /tmp/degoop-libc6.deb | grep -q "Debian"; then
+      mkdir -p /tmp/degoop-libc6-extract
+      run_priv dpkg -x /tmp/degoop-libc6.deb /tmp/degoop-libc6-extract
+      # The linker may be in ./lib/x86_64-linux-gnu/ or ./lib64/
+      for LD_SRC in /tmp/degoop-libc6-extract/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 \
+                    /tmp/degoop-libc6-extract/lib64/ld-linux-x86-64.so.2; do
+        if [[ -f "$LD_SRC" ]]; then
+          run_priv install -m 755 "$LD_SRC" /lib64/ld-linux-x86-64.so.2
+          log "x86_64 linker installed from $LIBC6_DEB (glibc $GLIBC_MAJOR)."
+          rm -rf /tmp/degoop-libc6.*
+          break
+        fi
+      done
+      if [[ ! -e /lib64/ld-linux-x86-64.so.2 ]]; then
+        log "WARNING: libc6 deb downloaded but linker not found inside."
+        log "  Tried: $LIBC6_URL"
+        log "  Manual fix: download $LIBC6_DEB and extract the linker."
+        rm -rf /tmp/degoop-libc6.*
+      fi
+    else
+      log "WARNING: Could not download x86_64 libc6 deb from Ubuntu archives."
+      log "  URL tried: $LIBC6_URL"
+      log "  noble-ports may not host the x86_64 libc6 package."
+      log "  Try a different Ubuntu release mirror or use a native x86_64 build."
+    fi
+  fi
 fi
 # (If not ARM64, QEMU_X86 stays empty and tools run natively.)
 
