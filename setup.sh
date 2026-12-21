@@ -216,15 +216,21 @@ BASE_URL="https://github.com/wjvdb/de-goop/releases/latest/download"
 
 # --- Fix for ARM64 Linux: x86_64 build-tools need emulation ---
 # Google ships Linux build-tools as x86-64 ELF binaries. On ARM64 Linux,
-# we use qemu-x86_64-static (provided by qemu-user-static) to run them
-# directly, avoiding the need for binfmt + the x86_64 dynamic linker.
+# we use qemu-x86_64-static (provided by the arm64 qemu-user-static package)
+# to run them directly, avoiding the need for binfmt + the x86_64 dynamic linker.
+#
+# Note: 'qemu-user-static' is available as an arm64 package even when cross-arch
+# repos are missing — so we skip 'apt-get update' (which fails for missing amd64
+# dists) and just install directly.
 QEMU_X86=""
 if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
   log "ARM64 Linux detected; setting up x86_64 emulation via qemu."
 
-  # Try to install qemu-user-static (which provides qemu-x86_64-static).
-  if run_priv apt-get update >/dev/null && \
-     run_priv apt-get install -y qemu-user-static >/dev/null; then
+  # Try to install qemu-user-static (the arm64 package provides
+  # qemu-x86_64-static for running x86_64 binaries).  We skip
+  # apt-get update because noble-ports doesn't cross-distribute amd64
+  # packages, so the amd64 dists always return 404.
+  if run_priv apt-get install -y qemu-user-static >/dev/null; then
     QEMU_X86="$(command -v qemu-x86_64-static 2>/dev/null)"
     if [[ -n "$QEMU_X86" ]]; then
       log "qemu-x86_64-static found at $QEMU_X86."
@@ -234,7 +240,7 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
     fi
   else
     log "WARNING: Could not install qemu-user-static. Build-tools will fail on ARM64."
-    log "  Manual fix: sudo apt-get update && sudo apt install qemu-user-static"
+    log "  Manual fix: sudo apt-get install -y qemu-user-static"
   fi
 fi
 # (If not ARM64, QEMU_X86 stays empty and tools run natively.)
