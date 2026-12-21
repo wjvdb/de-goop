@@ -141,7 +141,7 @@ else
   if [[ ! -x "$BT/apksigner" ]]; then
     log "Downloading Android build-tools 34.0.0..."
     case "$(uname -s)" in
-      Darwin) PKG="build-tools_r34-macos.zip" ;;
+      Darwin) PKG="build-tools_r34-macosx.zip" ;;
       *)      PKG="build-tools_r34-linux.zip" ;;
     esac
     curl -fL "https://dl.google.com/android/repository/$PKG" -o /tmp/degoop-build-tools.zip
