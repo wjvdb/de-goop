@@ -225,7 +225,7 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
 
   # 1. Enable multi-arch for amd64 (needed so apt can install amd64 libs)
   if ! dpkg --print-foreign-architectures 2>/dev/null | grep -q amd64; then
-    if ! run_priv dpkg --add-architecture amd64 >/dev/null 2>&1; then
+    if ! run_priv dpkg --add-architecture amd64 >/dev/null; then
       run_priv echo "WARNING: Could not enable amd64 multi-arch."
       LOG_ARM64_FAIL=true
     else
@@ -235,17 +235,17 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
 
   # 2. Update package lists (must run after multi-arch is enabled)
   if [[ "$LOG_ARM64_FAIL" == false ]]; then
-    if run_priv apt-get update >/dev/null 2>&1; then
+    if run_priv apt-get update >/dev/null; then
       log "apt updated (fetching amd64 package lists)."
     else
-      run_priv echo "WARNING: apt-get update failed; emulation will likely fail."
+      log "WARNING: apt-get update failed; emulation will likely fail."
       LOG_ARM64_FAIL=true
     fi
   fi
 
   # 3. Install emulation + linker (libc6:amd64 is the correct multi-arch package)
   if [[ "$LOG_ARM64_FAIL" == false ]]; then
-    if run_priv apt-get install -y binfmt-support qemu-user-static libc6:amd64 >/dev/null 2>&1; then
+    if run_priv apt-get install -y binfmt-support qemu-user-static libc6:amd64 >/dev/null; then
       # 4. binfmt registers QEMU with interpreter path /lib64/ld-linux-x86-64.so.2,
       #    but libc6:amd64 installs the linker at
       #    /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2  — symlink it.
@@ -256,8 +256,8 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
           log "Symlinked x86_64 linker: /lib64/ld-linux-x86-64.so.2 -> $LD_PATH"
         else
           # Fallback: try /lib64/ld-linux-x86-64.so.2 directly (some distros)
-          run_priv echo "WARNING: x86_64 linker not found in standard locations."
-          run_priv echo "  Try: sudo ln -s /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2"
+          log "WARNING: x86_64 linker not found in standard locations."
+          log "  Try: sudo ln -s /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2"
           LOG_ARM64_FAIL=true
         fi
       fi
