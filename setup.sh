@@ -216,14 +216,15 @@ BASE_URL="https://github.com/wjvdb/de-goop/releases/latest/download"
 
 # --- Fix for ARM64 Linux: x86_64 build-tools need emulation ---
 # Google ships Linux build-tools as x86-64 binaries. On ARM64 Linux,
-# we need binfmt + QEMU to run them. Try to install automatically.
+# we need binfmt + QEMU + the x86_64 dynamic linker (libc6-amd64).
+# Try to install automatically.
 if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
-  log "ARM64 Linux detected; installing binfmt + QEMU for x86_64 build-tools..."
-  if run_priv apt-get install -y binfmt-support qemu-user-static >/dev/null 2>&1; then
-    log "binfmt + QEMU installed; x86_64 build-tools should now work."
+  log "ARM64 Linux detected; installing binfmt + QEMU + x86_64 libc for build-tools..."
+  if run_priv apt-get install -y binfmt-support qemu-user-static libc6-amd64 >/dev/null 2>&1; then
+    log "binfmt + QEMU + x86_64 libc installed; build-tools should now work."
   else
-    log "WARNING: Could not install binfmt + QEMU. Build-tools will fail on ARM64."
-    log "  Manual fix: sudo apt install binfmt-support qemu-user-static"
+    log "WARNING: Could not install binfmt + QEMU + x86_64 libc. Build-tools will fail on ARM64."
+    log "  Manual fix: sudo apt install binfmt-support qemu-user-static libc6-amd64"
     log "  Or: use an x86_64 Linux machine for building."
   fi
 fi
