@@ -216,16 +216,65 @@ BASE_URL="https://github.com/wjvdb/de-goop/releases/latest/download"
 
 # --- Fix for ARM64 Linux: x86_64 build-tools need emulation ---
 # Google ships Linux build-tools as x86-64 binaries. On ARM64 Linux,
-# we need binfmt + QEMU + the x86_64 dynamic linker (libc6-amd64).
-# Try to install automatically.
+# we need binfmt + QEMU + the x86_64 dynamic linker.  This is tricky
+# because multi-arch must be configured and the linker path differs
+# from what binfmt expects.
 if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
-  log "ARM64 Linux detected; installing binfmt + QEMU + x86_64 libc for build-tools..."
-  if run_priv apt-get update >/dev/null 2>&1 && \
-     run_priv apt-get install -y binfmt-support qemu-user-static libc6-amd64 >/dev/null 2>&1; then
-    log "binfmt + QEMU + x86_64 libc installed; build-tools should now work."
-  else
-    log "WARNING: Could not install binfmt + QEMU + x86_64 libc. Build-tools will fail on ARM64."
-    log "  Manual fix: sudo apt-get update && sudo apt install binfmt-support qemu-user-static libc6-amd64"
+  log "ARM64 Linux detected; setting up x86_64 emulation for build-tools..."
+
+  # 1. Enable multi-arch for amd64 (needed so apt can install amd64 libs)
+  if ! dpkg --print-foreign-architectures 2>/dev/null | grep -q amd64; then
+    if ! run_priv dpkg --add-architecture amd64 >/dev/null 2>&1; then
+      run_priv echo "WARNING: Could not enable amd64 multi-arch."
+      LOG_ARM64_FAIL=true
+    else
+      log "amd64 multi-arch enabled."
+    fi
+  fi
+
+  # 2. Update package lists (must run after multi-arch is enabled)
+  if [[ -z "$LOG_ARM64_FAIL" ]]; then
+    if run_priv apt-get update >/dev/null 2>&1; then
+      log "apt updated (fetching amd64 package lists)."
+    else
+      run_priv echo "WARNING: apt-get update failed; emulation will likely fail."
+      LOG_ARM64_FAIL=true
+    fi
+  fi
+
+  # 3. Install emulation + linker (libc6:amd64 is the correct multi-arch package)
+  if [[ -z "$LOG_ARM64_FAIL" ]]; then
+    if run_priv apt-get install -y binfmt-support qemu-user-static libc6:amd64 >/dev/null 2>&1; then
+      # 4. binfmt registers QEMU with interpreter path /lib64/ld-linux-x86-64.so.2,
+      #    but libc6:amd64 installs the linker at
+      #    /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2  — symlink it.
+      if [[ ! -e /lib64/ld-linux-x86-64.so.2 ]]; then
+        LD_PATH="/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
+        if [[ -f "$LD_PATH" ]]; then
+          run_priv ln -sf "$LD_PATH" /lib64/ld-linux-x86-64.so.2
+          log "Symlinked x86_64 linker: /lib64/ld-linux-x86-64.so.2 -> $LD_PATH"
+        else
+          # Fallback: try /lib64/ld-linux-x86-64.so.2 directly (some distros)
+          run_priv echo "WARNING: x86_64 linker not found in standard locations."
+          run_priv echo "  Try: sudo ln -s /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2"
+          LOG_ARM64_FAIL=true
+        fi
+      fi
+
+      if [[ "$LOG_ARM64_FAIL" != true ]]; then
+        log "x86_64 emulation ready; build-tools should now work."
+      else
+        log "WARNING: binfmt + QEMU installed but x86_64 linker path mismatch."
+        log "  Manual fix: sudo ln -s /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2"
+      fi
+    else
+      log "WARNING: Could not install binfmt + QEMU + libc6:amd64."
+      log "  Manual fix: sudo dpkg --add-architecture amd64 && sudo apt-get update && sudo apt install binfmt-support qemu-user-static libc6:amd64"
+      LOG_ARM64_FAIL=true
+    fi
+  fi
+
+  if [[ "$LOG_ARM64_FAIL" == true ]]; then
     log "  Or: use an x86_64 Linux machine for building."
   fi
 fi
