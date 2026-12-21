@@ -221,6 +221,7 @@ BASE_URL="https://github.com/wjvdb/de-goop/releases/latest/download"
 # from what binfmt expects.
 if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
   log "ARM64 Linux detected; setting up x86_64 emulation for build-tools..."
+  LOG_ARM64_FAIL=false
 
   # 1. Enable multi-arch for amd64 (needed so apt can install amd64 libs)
   if ! dpkg --print-foreign-architectures 2>/dev/null | grep -q amd64; then
@@ -233,7 +234,7 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
   fi
 
   # 2. Update package lists (must run after multi-arch is enabled)
-  if [[ -z "$LOG_ARM64_FAIL" ]]; then
+  if [[ "$LOG_ARM64_FAIL" == false ]]; then
     if run_priv apt-get update >/dev/null 2>&1; then
       log "apt updated (fetching amd64 package lists)."
     else
@@ -243,7 +244,7 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
   fi
 
   # 3. Install emulation + linker (libc6:amd64 is the correct multi-arch package)
-  if [[ -z "$LOG_ARM64_FAIL" ]]; then
+  if [[ "$LOG_ARM64_FAIL" == false ]]; then
     if run_priv apt-get install -y binfmt-support qemu-user-static libc6:amd64 >/dev/null 2>&1; then
       # 4. binfmt registers QEMU with interpreter path /lib64/ld-linux-x86-64.so.2,
       #    but libc6:amd64 installs the linker at
@@ -261,7 +262,7 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
         fi
       fi
 
-      if [[ "$LOG_ARM64_FAIL" != true ]]; then
+      if [[ "$LOG_ARM64_FAIL" == false ]]; then
         log "x86_64 emulation ready; build-tools should now work."
       else
         log "WARNING: binfmt + QEMU installed but x86_64 linker path mismatch."
