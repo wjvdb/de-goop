@@ -214,15 +214,6 @@ BASE_URL="https://github.com/wjvdb/de-goop/releases/latest/download"
   curl -fL "$BASE_URL/dumbphone-dpc-unsigned.apk" -o "$DEGOOP_HOME/dumbphone-dpc-unsigned.apk"
 [[ -f "$DEGOOP_HOME/server.py" ]] || curl -fL "$BASE_URL/server.py" -o "$DEGOOP_HOME/server.py"
 
-# --- Sign ---
-BT="$ANDROID_HOME/build-tools/34.0.0"
-[[ -x "$BT/apksigner" ]] || fail "Android build-tools not found at $BT"
-log "Signing dumbphone-dpc.apk..."
-"$BT/zipalign" -f -p 4 "$DEGOOP_HOME/dumbphone-dpc-unsigned.apk" /tmp/degoop-aligned.apk
-"$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias degoop-key \
-  --ks-pass "pass:$storepass" --key-pass "pass:$keypass" \
-  --out "$DEGOOP_HOME/dumbphone-dpc.apk" /tmp/degoop-aligned.apk
-
 # --- Fix for ARM64 Linux: x86_64 build-tools need emulation ---
 # Google ships Linux build-tools as x86-64 binaries. On ARM64 Linux,
 # we need binfmt + QEMU to run them. Try to install automatically.
@@ -236,6 +227,15 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
     log "  Or: use an x86_64 Linux machine for building."
   fi
 fi
+
+# --- Sign ---
+BT="$ANDROID_HOME/build-tools/34.0.0"
+[[ -x "$BT/apksigner" ]] || fail "Android build-tools not found at $BT"
+log "Signing dumbphone-dpc.apk..."
+"$BT/zipalign" -f -p 4 "$DEGOOP_HOME/dumbphone-dpc-unsigned.apk" /tmp/degoop-aligned.apk
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias degoop-key \
+  --ks-pass "pass:$storepass" --key-pass "pass:$keypass" \
+  --out "$DEGOOP_HOME/dumbphone-dpc.apk" /tmp/degoop-aligned.apk
 
 # --- Start server ---
 log "Starting server on port ${MDM_PORT:-4466}..."
