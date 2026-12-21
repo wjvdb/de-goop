@@ -245,7 +245,7 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
 
   # qemu-x86_64-static needs the x86_64 dynamic linker (/lib64/ld-linux-x86-64.so.2)
   # on the host filesystem.  noble-ports doesn't provide libc6:amd64, so we download
-  # the linker directly from the Ubuntu amd64 archives and extract it.
+  # the linker directly from the full Ubuntu amd64 archives.
   if [[ -n "$QEMU_X86" && ! -e /lib64/ld-linux-x86-64.so.2 ]]; then
     log "x86_64 linker missing; downloading from Ubuntu archives..."
 
@@ -260,11 +260,21 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
     # Noble (24.04) default is glibc 2.39.
     [[ -z "$GLIBC_MAJOR" ]] && GLIBC_MAJOR="2.39"
 
-    # Download the x86_64 libc6 deb and extract the linker.
-    LIBC6_DEB="libc6_${GLIBC_MAJOR}-0ubuntu2_amd64.deb"
-    LIBC6_URL="http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/$LIBC6_DEB"
-    if curl -fSL -o /tmp/degoop-libc6.deb "$LIBC6_URL" 2>/dev/null && \
-       file /tmp/degoop-libc6.deb | grep -q "Debian"; then
+    # Try multiple possible noble sub-versions.  The exact version number
+    # (0ubuntu1, 0ubuntu6, etc.) varies by server image build.
+    FOUND=false
+    for SUBVER in 0ubuntu{1,2,3,4,5,6,7,8,9,10}; do
+      LIBC6_DEB="libc6_${GLIBC_MAJOR}-${SUBVER}_amd64.deb"
+      LIBC6_URL="http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/$LIBC6_DEB"
+      if curl -sIL -o /tmp/degoop-libc6.deb "$LIBC6_URL" 2>/dev/null && \
+         file /tmp/degoop-libc6.deb | grep -q "Debian"; then
+        log "  Found: $LIBC6_DEB"
+        FOUND=true
+        break
+      fi
+    done
+
+    if [[ "$FOUND" == true ]]; then
       mkdir -p /tmp/degoop-libc6-extract
       run_priv dpkg -x /tmp/degoop-libc6.deb /tmp/degoop-libc6-extract
       # The linker may be in ./lib/x86_64-linux-gnu/ or ./lib64/
@@ -280,14 +290,21 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
       if [[ ! -e /lib64/ld-linux-x86-64.so.2 ]]; then
         log "WARNING: libc6 deb downloaded but linker not found inside."
         log "  Tried: $LIBC6_URL"
-        log "  Manual fix: download $LIBC6_DEB and extract the linker."
+        log "  Manual fix: download $LIBC6_DEB from the Ubuntu archive and extract"
+        log "  the linker (ld-linux-x86-64.so.2) to /lib64/ld-linux-x86-64.so.2"
         rm -rf /tmp/degoop-libc6.*
       fi
     else
-      log "WARNING: Could not download x86_64 libc6 deb from Ubuntu archives."
-      log "  URL tried: $LIBC6_URL"
-      log "  noble-ports may not host the x86_64 libc6 package."
-      log "  Try a different Ubuntu release mirror or use a native x86_64 build."
+      log "WARNING: Could not find x86_64 libc6 deb in Ubuntu archives."
+      log "  Tried glibc $GLIBC_MAJOR sub-versions 0ubuntu{1..10}."
+      log "  Your glibc version may differ, or noble-ports may not provide"
+      log "  the x86_64 libc6 package."
+      log "  Manual fix: download the correct x86_64 libc6 deb from"
+      log "    http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/"
+      log "  (look for libc6_<version>_amd64.deb matching your system),"
+      log "  then extract and install the linker:"
+      log "    dpkg -x <file>.deb /tmp/degoop-libc6"
+      log "    sudo install -m 755 /tmp/degoop-libc6/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2"
     fi
   fi
 fi
