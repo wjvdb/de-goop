@@ -220,11 +220,12 @@ BASE_URL="https://github.com/wjvdb/de-goop/releases/latest/download"
 # Try to install automatically.
 if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
   log "ARM64 Linux detected; installing binfmt + QEMU + x86_64 libc for build-tools..."
-  if run_priv apt-get install -y binfmt-support qemu-user-static libc6-amd64 >/dev/null 2>&1; then
+  if run_priv apt-get update >/dev/null 2>&1 && \
+     run_priv apt-get install -y binfmt-support qemu-user-static libc6-amd64 >/dev/null 2>&1; then
     log "binfmt + QEMU + x86_64 libc installed; build-tools should now work."
   else
     log "WARNING: Could not install binfmt + QEMU + x86_64 libc. Build-tools will fail on ARM64."
-    log "  Manual fix: sudo apt install binfmt-support qemu-user-static libc6-amd64"
+    log "  Manual fix: sudo apt-get update && sudo apt install binfmt-support qemu-user-static libc6-amd64"
     log "  Or: use an x86_64 Linux machine for building."
   fi
 fi
