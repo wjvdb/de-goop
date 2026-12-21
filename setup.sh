@@ -223,6 +223,20 @@ log "Signing dumbphone-dpc.apk..."
   --ks-pass "pass:$storepass" --key-pass "pass:$keypass" \
   --out "$DEGOOP_HOME/dumbphone-dpc.apk" /tmp/degoop-aligned.apk
 
+# --- Fix for ARM64 Linux: x86_64 build-tools need emulation ---
+# Google ships Linux build-tools as x86-64 binaries. On ARM64 Linux,
+# we need binfmt + QEMU to run them. Try to install automatically.
+if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
+  log "ARM64 Linux detected; installing binfmt + QEMU for x86_64 build-tools..."
+  if run_priv apt-get install -y binfmt-support qemu-user-static >/dev/null 2>&1; then
+    log "binfmt + QEMU installed; x86_64 build-tools should now work."
+  else
+    log "WARNING: Could not install binfmt + QEMU. Build-tools will fail on ARM64."
+    log "  Manual fix: sudo apt install binfmt-support qemu-user-static"
+    log "  Or: use an x86_64 Linux machine for building."
+  fi
+fi
+
 # --- Start server ---
 log "Starting server on port ${MDM_PORT:-4466}..."
 if [[ -f "$DEGOOP_HOME/server.pid" ]] && kill -0 "$(cat "$DEGOOP_HOME/server.pid")" 2>/dev/null; then
