@@ -8,6 +8,11 @@ One command sets up the server on your computer; then you enroll the phone with 
 - **Python 3** and a **JDK** (Java 17+, includes `keytool`)
 - A Windows, macOS, or Linux computer that will stay on the same Wi-Fi network as the phone
 
+The setup script checks for both and **offers to install them automatically** if they are
+missing (macOS: Homebrew, Linux: your package manager with sudo, Windows: winget).
+Answer **n** at the prompt to install them yourself — the script will show you the manual
+install commands and stop.
+
 That's it. The setup script handles everything else: it downloads the Android build tools,
 generates your own signing key, signs the app, starts the server, and opens the browser for you.
 

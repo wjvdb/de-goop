@@ -6,7 +6,9 @@ from a local server. Works on Linux, macOS, and Windows.
 
 ## Quick start (one time)
 
-Prerequisites: **Python 3** and a **JDK** (Java 17+).
+Prerequisites: **Python 3** and a **JDK** (Java 17+). The setup script checks for them and
+offers to install them automatically if they are missing (Homebrew on macOS, your package
+manager on Linux, winget on Windows) — or shows manual install commands if you decline.
 
 **macOS / Linux:**
 

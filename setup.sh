@@ -6,9 +6,127 @@ set -euo pipefail
 log() { echo "[de-goop] $*"; }
 fail() { echo "[de-goop] ERROR: $*" >&2; exit 1; }
 
-command -v python3 >/dev/null 2>&1 || fail "python3 is required (https://python.org/downloads)"
-command -v keytool >/dev/null 2>&1 || fail "A JDK is required (keytool) — install Java 17+"
+# --- Prerequisites: Python 3 + JDK 17+ (offer to install missing ones) ---
 command -v curl >/dev/null 2>&1 || fail "curl is required"
+
+java_major() {
+  local line ver
+  line=$(java -version 2>&1 | head -n 1) || return 1
+  ver=$(printf '%s' "$line" | sed -E 's/.*version "([^"]+)".*/\1/')
+  [[ -n "$ver" && "$ver" != "$line" ]] || return 1
+  if [[ "$ver" == 1.* ]]; then
+    ver=$(printf '%s' "$ver" | cut -d. -f2)
+  else
+    ver=$(printf '%s' "$ver" | cut -d. -f1)
+  fi
+  [[ "$ver" =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$ver"
+}
+
+python_ok() { command -v python3 >/dev/null 2>&1; }
+jdk_ok() {
+  command -v java >/dev/null 2>&1 && command -v keytool >/dev/null 2>&1 || return 1
+  local m
+  m=$(java_major) || return 1
+  [[ "$m" -ge 17 ]]
+}
+
+ask_yes_no() {
+  [[ -t 0 ]] || return 1
+  local reply
+  read -r -p "$1 [Y/n] " reply || return 1
+  reply=${reply:-Y}
+  [[ "$reply" =~ ^[Yy] ]]
+}
+
+# Run a command with sudo when needed (bash 3.2 compatible, no empty arrays).
+run_priv() {
+  if [[ $EUID -ne 0 ]] && command -v sudo >/dev/null 2>&1; then
+    sudo "$@"
+  else
+    "$@"
+  fi
+}
+
+install_python() {
+  case "$(uname -s)" in
+    Darwin)
+      command -v brew >/dev/null 2>&1 || return 1
+      brew install python
+      ;;
+    *)
+      if command -v apt-get >/dev/null 2>&1; then
+        run_priv apt-get update && run_priv apt-get install -y python3
+      elif command -v dnf >/dev/null 2>&1; then
+        run_priv dnf install -y python3
+      elif command -v yum >/dev/null 2>&1; then
+        run_priv yum install -y python3
+      elif command -v pacman >/dev/null 2>&1; then
+        run_priv pacman -S --needed --noconfirm python
+      elif command -v zypper >/dev/null 2>&1; then
+        run_priv zypper install -y python3
+      else
+        return 1
+      fi
+      ;;
+  esac
+}
+
+install_jdk() {
+  local prefix rc
+  case "$(uname -s)" in
+    Darwin)
+      command -v brew >/dev/null 2>&1 || return 1
+      brew install openjdk@17 || return 1
+      prefix="$(brew --prefix)/opt/openjdk@17"
+      export PATH="$prefix/bin:$PATH"
+      rc="$HOME/.zshrc"
+      if [[ -f "$HOME/.bashrc" && ! -f "$HOME/.zshrc" ]]; then rc="$HOME/.bashrc"; fi
+      if ! grep -q "openjdk@17" "$rc" 2>/dev/null; then
+        printf '\n# de-goop: OpenJDK 17\nexport PATH="%s/bin:$PATH"\n' "$prefix" >> "$rc"
+        log "Added OpenJDK 17 to PATH in $rc"
+      fi
+      ;;
+    *)
+      if command -v apt-get >/dev/null 2>&1; then
+        run_priv apt-get update && run_priv apt-get install -y openjdk-17-jdk-headless
+      elif command -v dnf >/dev/null 2>&1; then
+        run_priv dnf install -y java-17-openjdk-devel
+      elif command -v yum >/dev/null 2>&1; then
+        run_priv yum install -y java-17-openjdk-devel
+      elif command -v pacman >/dev/null 2>&1; then
+        run_priv pacman -S --needed --noconfirm jdk17-openjdk
+      elif command -v zypper >/dev/null 2>&1; then
+        run_priv zypper install -y java-17-openjdk-devel
+      else
+        return 1
+      fi
+      ;;
+  esac
+}
+
+if ! python_ok; then
+  log "Python 3 was not found."
+  if ask_yes_no "Install Python 3 automatically?"; then
+    log "Installing Python 3..."
+    install_python || fail "Automatic install failed. Install Python 3 yourself: https://www.python.org/downloads/"
+  else
+    fail "Install Python 3 yourself first: https://www.python.org/downloads/ (macOS: brew install python; Ubuntu/Debian: sudo apt install python3)"
+  fi
+fi
+python_ok || fail "python3 is still not available after install."
+
+if ! jdk_ok; then
+  log "A JDK 17+ (java + keytool) was not found."
+  if ask_yes_no "Install OpenJDK 17 automatically?"; then
+    log "Installing OpenJDK 17..."
+    install_jdk || fail "Automatic install failed. Install a JDK 17+ yourself: https://adoptium.net/"
+  else
+    fail "Install a JDK 17+ yourself first: https://adoptium.net/ (macOS: brew install openjdk@17; Ubuntu/Debian: sudo apt install openjdk-17-jdk)"
+  fi
+fi
+jdk_ok || fail "JDK 17+ is still not available after install (check that java/keytool are on PATH)."
+log "Prerequisites OK: Python $(python3 --version 2>&1 | awk '{print $2}'), Java $(java_major)."
 
 export DEGOOP_HOME="${DEGOOP_HOME:-$HOME/de-goop-mdm}"
 mkdir -p "$DEGOOP_HOME/apks"
