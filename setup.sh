@@ -72,6 +72,30 @@ install_python() {
   esac
 }
 
+install_qrencode() {
+  case "$(uname -s)" in
+    Darwin)
+      command -v brew >/dev/null 2>&1 || return 1
+      brew install qrencode
+      ;;
+    *)
+      if command -v apt-get >/dev/null 2>&1; then
+        run_priv apt-get install -y qrencode
+      elif command -v dnf >/dev/null 2>&1; then
+        run_priv dnf install -y qrencode
+      elif command -v yum >/dev/null 2>&1; then
+        run_priv yum install -y qrencode
+      elif command -v pacman >/dev/null 2>&1; then
+        run_priv pacman -S --needed --noconfirm qrencode
+      elif command -v zypper >/dev/null 2>&1; then
+        run_priv zypper install -y qrencode
+      else
+        return 1
+      fi
+      ;;
+  esac
+}
+
 install_jdk() {
   local prefix rc
   case "$(uname -s)" in
@@ -126,6 +150,15 @@ if ! jdk_ok; then
   fi
 fi
 jdk_ok || fail "JDK 17+ is still not available after install (check that java/keytool are on PATH)."
+
+# --- qrencode (used by server.py to render the provisioning QR code) ---
+# Best effort: if it cannot be installed, server.py falls back to a built-in
+# pure-Python QR renderer, so this is never fatal.
+if ! command -v qrencode >/dev/null 2>&1; then
+  log "qrencode not found; trying to install it..."
+  install_qrencode || log "Could not install qrencode automatically; the server will use its built-in QR renderer."
+fi
+
 log "Prerequisites OK: Python $(python3 --version 2>&1 | awk '{print $2}'), Java $(java_major)."
 
 export DEGOOP_HOME="${DEGOOP_HOME:-$HOME/de-goop-mdm}"
@@ -169,8 +202,11 @@ if [[ ! -f "$KEYSTORE" ]]; then
   chmod 600 "$KEYSTORE" "$PROPS"
   log "Key created: $KEYSTORE (keep it safe — it signs all future updates)"
 fi
-# shellcheck disable=SC1090
-source <(grep -E '^(storepass|keypass)=' "$PROPS")
+# Read the passwords back explicitly: 'source <(...)' process substitution is
+# unreliable on macOS' bash 3.2 under 'set -u' (variables end up unbound).
+storepass=$(sed -n 's/^storepass=//p' "$PROPS" | head -n 1)
+keypass=$(sed -n 's/^keypass=//p' "$PROPS" | head -n 1)
+[[ -n "$storepass" && -n "$keypass" ]] || fail "Could not read signing passwords from $PROPS"
 
 # --- Download prebuilt unsigned app + server if missing ---
 BASE_URL="https://github.com/wjvdb/de-goop/releases/latest/download"
