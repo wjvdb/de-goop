@@ -215,77 +215,46 @@ BASE_URL="https://github.com/wjvdb/de-goop/releases/latest/download"
 [[ -f "$DEGOOP_HOME/server.py" ]] || curl -fL "$BASE_URL/server.py" -o "$DEGOOP_HOME/server.py"
 
 # --- Fix for ARM64 Linux: x86_64 build-tools need emulation ---
-# Google ships Linux build-tools as x86-64 binaries. On ARM64 Linux,
-# we need binfmt + QEMU + the x86_64 dynamic linker.  This is tricky
-# because multi-arch must be configured and the linker path differs
-# from what binfmt expects.
+# Google ships Linux build-tools as x86-64 ELF binaries. On ARM64 Linux,
+# we use qemu-x86_64-static (provided by qemu-user-static) to run them
+# directly, avoiding the need for binfmt + the x86_64 dynamic linker.
+QEMU_X86=""
 if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
-  log "ARM64 Linux detected; setting up x86_64 emulation for build-tools..."
-  LOG_ARM64_FAIL=false
+  log "ARM64 Linux detected; setting up x86_64 emulation via qemu."
 
-  # 1. Enable multi-arch for amd64 (needed so apt can install amd64 libs)
-  if ! dpkg --print-foreign-architectures 2>/dev/null | grep -q amd64; then
-    if ! run_priv dpkg --add-architecture amd64 >/dev/null; then
-      run_priv echo "WARNING: Could not enable amd64 multi-arch."
-      LOG_ARM64_FAIL=true
+  # Try to install qemu-user-static (which provides qemu-x86_64-static).
+  if run_priv apt-get update >/dev/null && \
+     run_priv apt-get install -y qemu-user-static >/dev/null; then
+    QEMU_X86="$(command -v qemu-x86_64-static 2>/dev/null)"
+    if [[ -n "$QEMU_X86" ]]; then
+      log "qemu-x86_64-static found at $QEMU_X86."
     else
-      log "amd64 multi-arch enabled."
+      log "WARNING: qemu-user-static installed but qemu-x86_64-static not found."
+      log "  Building will likely fail on ARM64."
     fi
-  fi
-
-  # 2. Update package lists (must run after multi-arch is enabled)
-  if [[ "$LOG_ARM64_FAIL" == false ]]; then
-    if run_priv apt-get update >/dev/null; then
-      log "apt updated (fetching amd64 package lists)."
-    else
-      log "WARNING: apt-get update failed; emulation will likely fail."
-      LOG_ARM64_FAIL=true
-    fi
-  fi
-
-  # 3. Install emulation + linker (libc6:amd64 is the correct multi-arch package)
-  if [[ "$LOG_ARM64_FAIL" == false ]]; then
-    if run_priv apt-get install -y binfmt-support qemu-user-static libc6:amd64 >/dev/null; then
-      # 4. binfmt registers QEMU with interpreter path /lib64/ld-linux-x86-64.so.2,
-      #    but libc6:amd64 installs the linker at
-      #    /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2  — symlink it.
-      if [[ ! -e /lib64/ld-linux-x86-64.so.2 ]]; then
-        LD_PATH="/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"
-        if [[ -f "$LD_PATH" ]]; then
-          run_priv ln -sf "$LD_PATH" /lib64/ld-linux-x86-64.so.2
-          log "Symlinked x86_64 linker: /lib64/ld-linux-x86-64.so.2 -> $LD_PATH"
-        else
-          # Fallback: try /lib64/ld-linux-x86-64.so.2 directly (some distros)
-          log "WARNING: x86_64 linker not found in standard locations."
-          log "  Try: sudo ln -s /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2"
-          LOG_ARM64_FAIL=true
-        fi
-      fi
-
-      if [[ "$LOG_ARM64_FAIL" == false ]]; then
-        log "x86_64 emulation ready; build-tools should now work."
-      else
-        log "WARNING: binfmt + QEMU installed but x86_64 linker path mismatch."
-        log "  Manual fix: sudo ln -s /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2"
-      fi
-    else
-      log "WARNING: Could not install binfmt + QEMU + libc6:amd64."
-      log "  Manual fix: sudo dpkg --add-architecture amd64 && sudo apt-get update && sudo apt install binfmt-support qemu-user-static libc6:amd64"
-      LOG_ARM64_FAIL=true
-    fi
-  fi
-
-  if [[ "$LOG_ARM64_FAIL" == true ]]; then
-    log "  Or: use an x86_64 Linux machine for building."
+  else
+    log "WARNING: Could not install qemu-user-static. Build-tools will fail on ARM64."
+    log "  Manual fix: sudo apt-get update && sudo apt install qemu-user-static"
   fi
 fi
+# (If not ARM64, QEMU_X86 stays empty and tools run natively.)
 
 # --- Sign ---
 BT="$ANDROID_HOME/build-tools/34.0.0"
 [[ -x "$BT/apksigner" ]] || fail "Android build-tools not found at $BT"
 log "Signing dumbphone-dpc.apk..."
-"$BT/zipalign" -f -p 4 "$DEGOOP_HOME/dumbphone-dpc-unsigned.apk" /tmp/degoop-aligned.apk
-"$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias degoop-key \
+
+# Helper: run a build-tool, using qemu-x86_64-static on ARM64 if available.
+run_bt() {
+  if [[ -n "$QEMU_X86" ]]; then
+    "$QEMU_X86" "$@"
+  else
+    "$@"
+  fi
+}
+
+run_bt "$BT/zipalign" -f -p 4 "$DEGOOP_HOME/dumbphone-dpc-unsigned.apk" /tmp/degoop-aligned.apk
+run_bt "$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias degoop-key \
   --ks-pass "pass:$storepass" --key-pass "pass:$keypass" \
   --out "$DEGOOP_HOME/dumbphone-dpc.apk" /tmp/degoop-aligned.apk
 
