@@ -64,6 +64,10 @@ class AppManagerActivity : AppCompatActivity() {
     private lateinit var lockDnsBtn: Button
     private lateinit var softLockBtn: Button
     private lateinit var inviteTabBtn: Button
+    private lateinit var uninstallBtn: Button
+    private lateinit var uninstallTimeoutBtn: Button
+    private lateinit var uninstallStatus: TextView
+    private var uninstallTick: Job? = null
     private var inviteServer: InviteServer? = null
     private lateinit var serverRow: LinearLayout
     private lateinit var fdroidRow: LinearLayout
@@ -89,6 +93,12 @@ class AppManagerActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
         buildUi()
+        uninstallTick = scope.launch {
+            while (true) {
+                delay(1000)
+                updateUninstallUi()
+            }
+        }
         ContextCompat.registerReceiver(
             this,
             installResultReceiver,
@@ -101,6 +111,7 @@ class AppManagerActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (::lockDnsBtn.isInitialized) updateDnsUi(lockDnsBtn, softLockBtn)
+        updateUninstallUi()
         if (cachedApps.isNotEmpty()) {
             renderApps()
         }
@@ -108,6 +119,7 @@ class AppManagerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         activeJob?.cancel()
+        uninstallTick?.cancel()
         inviteServer?.stop()
         try {
             unregisterReceiver(installResultReceiver)
@@ -320,6 +332,30 @@ class AppManagerActivity : AppCompatActivity() {
         header.addView(lockDnsBtn)
         header.addView(softLockBtn)
         updateDnsUi(lockDnsBtn, softLockBtn)
+        uninstallBtn = Button(this).apply {
+            setOnClickListener { onUninstallClick() }
+        }
+        uninstallTimeoutBtn = Button(this).apply {
+            text = "Change timeout (+24 h)"
+            setOnClickListener {
+                val raised = UninstallManager.extendTimeout(this@AppManagerActivity)
+                Toast.makeText(
+                    this@AppManagerActivity,
+                    "Timeout raised to ${raised / 3_600_000L} h (can only be raised)",
+                    Toast.LENGTH_SHORT
+                ).show()
+                updateUninstallUi()
+            }
+        }
+        uninstallStatus = TextView(this).apply {
+            textSize = 12f
+            setTextColor(themed("#475569", "#CBD5E1"))
+            setPadding(0, dp(4), 0, 0)
+        }
+        header.addView(uninstallBtn)
+        header.addView(uninstallTimeoutBtn)
+        header.addView(uninstallStatus)
+        updateUninstallUi()
         header.addView(serverRow)
         header.addView(fdroidRow)
         header.addView(statusBanner)
@@ -899,6 +935,73 @@ class AppManagerActivity : AppCompatActivity() {
                 softLockBtn.isEnabled = true
             }
         }
+    }
+
+    /** Uninstall button: starts the countdown from idle, opens device-admin
+     *  settings during the uninstall window. */
+    private fun onUninstallClick() {
+        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+        if (dpm?.isDeviceOwnerApp(packageName) != true) {
+            Toast.makeText(this, "Device Owner required", Toast.LENGTH_SHORT).show()
+            return
+        }
+        when (UninstallManager.phase(this)) {
+            UninstallManager.PHASE_IDLE -> androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Start uninstall countdown?")
+                .setMessage(
+                    "Uninstall becomes available after " +
+                        "${UninstallManager.timeoutMs(this) / 3_600_000L} h, then stays available " +
+                        "for a 24 h window. If the window passes unused, it resets. " +
+                        "You can raise the timeout (never lower) while the sequence is active."
+                )
+                .setPositiveButton("Start") { _, _ ->
+                    UninstallManager.start(this)
+                    updateUninstallUi()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            UninstallManager.PHASE_WINDOW -> {
+                statusBanner.text = "Uninstall window open — deactivate de-goop in device " +
+                    "admin settings, then uninstall from Settings → Apps."
+                // ACTION_DEVICE_ADMIN_SETTINGS is hidden API; use its action string.
+                startActivity(Intent("android.settings DEVICE_ADMIN_SETTINGS"))
+                updateUninstallUi()
+            }
+        }
+    }
+
+    /** Refresh uninstall button labels/visibility from persisted state. */
+    private fun updateUninstallUi() {
+        if (!::uninstallBtn.isInitialized) return
+        val now = System.currentTimeMillis()
+        val timeoutHours = UninstallManager.timeoutMs(this) / 3_600_000L
+        when (UninstallManager.phase(this)) {
+            UninstallManager.PHASE_COUNTDOWN -> {
+                uninstallBtn.text = "Uninstall in ${formatRemaining(UninstallManager.phaseEnd(this) - now)}"
+                uninstallBtn.isEnabled = false
+                uninstallTimeoutBtn.visibility = android.view.View.VISIBLE
+                uninstallTimeoutBtn.text = "Change timeout (+24 h) — now $timeoutHours h"
+                uninstallStatus.text = "Countdown running. The timeout can be raised (never lowered) until the reset."
+            }
+            UninstallManager.PHASE_WINDOW -> {
+                uninstallBtn.text = "Uninstall now — window ${formatRemaining(UninstallManager.phaseEnd(this) - now)}"
+                uninstallBtn.isEnabled = true
+                uninstallTimeoutBtn.visibility = android.view.View.VISIBLE
+                uninstallTimeoutBtn.text = "Change timeout (+24 h) — now $timeoutHours h"
+                uninstallStatus.text = "Window open: deactivate device admin in Settings, then uninstall the app. If the window passes, it resets."
+            }
+            else -> {
+                uninstallBtn.text = "Uninstall de-goop"
+                uninstallBtn.isEnabled = true
+                uninstallTimeoutBtn.visibility = android.view.View.GONE
+                uninstallStatus.text = "Uninstall starts with a $timeoutHours h countdown, then a 24 h window."
+            }
+        }
+    }
+
+    private fun formatRemaining(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        return "%02d:%02d:%02d".format(totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
     }
 
     companion object {
