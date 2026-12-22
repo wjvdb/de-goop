@@ -5,13 +5,80 @@ $ErrorActionPreference = "Stop"
 function Log($msg) { Write-Host "[de-goop] $msg" }
 function Fail($msg) { Write-Host "[de-goop] ERROR: $msg" -ForegroundColor Red; exit 1 }
 
-if (-not (Get-Command python -ErrorAction SilentlyContinue) -and -not (Get-Command python3 -ErrorAction SilentlyContinue)) {
-    Fail "Python 3 is required (https://python.org/downloads)"
+# --- Prerequisites: Python 3 + JDK 17+ (offer to install missing ones) ---
+function Get-PythonCommand {
+    foreach ($candidate in @('python', 'python3', 'py')) {
+        if (Get-Command $candidate -ErrorAction SilentlyContinue) {
+            $v = & $candidate -c "import sys; print(sys.version_info.major)" 2>$null
+            if ($LASTEXITCODE -eq 0 -and "$v".Trim() -eq "3") { return $candidate }
+        }
+    }
+    return $null
 }
-$Py = if (Get-Command python -ErrorAction SilentlyContinue) { "python" } else { "python3" }
-if (-not (Get-Command keytool -ErrorAction SilentlyContinue)) {
-    Fail "A JDK is required (keytool) — install Java 17+ and ensure it is on PATH"
+
+function Get-JavaMajor {
+    if (-not (Get-Command java -ErrorAction SilentlyContinue)) { return $null }
+    $line = (& java -version 2>&1 | Select-Object -First 1)
+    if ($line -match 'version "([^"]+)"') {
+        $ver = $matches[1]
+        if ($ver -match '^1\.(\d+)') { return [int]$matches[1] }
+        if ($ver -match '^(\d+)') { return [int]$matches[1] }
+    }
+    return $null
 }
+
+function Test-Jdk {
+    if (-not (Get-Command keytool -ErrorAction SilentlyContinue)) { return $false }
+    $major = Get-JavaMajor
+    return ($null -ne $major -and $major -ge 17)
+}
+
+function Ask-YesNo($prompt) {
+    try { $reply = Read-Host "$prompt [Y/n]" } catch { return $false }
+    if ([string]::IsNullOrWhiteSpace($reply)) { return $true }
+    return $reply -match '^[Yy]'
+}
+
+function Refresh-Path {
+    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+}
+
+$Py = Get-PythonCommand
+if ($null -eq $Py) {
+    Log "Python 3 was not found."
+    if (Ask-YesNo "Install Python 3 automatically with winget?") {
+        if (Get-Command winget -ErrorAction SilentlyContinue) {
+            Log "Installing Python 3..."
+            winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
+            if ($LASTEXITCODE -ne 0) { Fail "winget could not install Python 3. Install it yourself: https://www.python.org/downloads/" }
+            Refresh-Path
+        } else {
+            Fail "winget is not available. Install Python 3 yourself: https://www.python.org/downloads/"
+        }
+    } else {
+        Fail "Install Python 3 yourself first: https://www.python.org/downloads/"
+    }
+    $Py = Get-PythonCommand
+    if ($null -eq $Py) { Fail "Python 3 is still not available after install (restart PowerShell and re-run, or add Python to PATH)." }
+}
+
+if (-not (Test-Jdk)) {
+    Log "A JDK 17+ (java + keytool) was not found."
+    if (Ask-YesNo "Install OpenJDK 17 automatically with winget?") {
+        if (Get-Command winget -ErrorAction SilentlyContinue) {
+            Log "Installing OpenJDK 17..."
+            winget install -e --id Microsoft.OpenJDK.17 --accept-package-agreements --accept-source-agreements
+            if ($LASTEXITCODE -ne 0) { Fail "winget could not install OpenJDK 17. Install it yourself: https://adoptium.net/" }
+            Refresh-Path
+        } else {
+            Fail "winget is not available. Install a JDK 17+ yourself: https://adoptium.net/"
+        }
+    } else {
+        Fail "Install a JDK 17+ yourself first: https://adoptium.net/ (or: winget install -e --id Microsoft.OpenJDK.17)"
+    }
+    if (-not (Test-Jdk)) { Fail "JDK 17+ is still not available after install (restart PowerShell and re-run, or add Java to PATH)." }
+}
+Log "Prerequisites OK."
 
 $DeGoopHome = if ($env:DEGOOP_HOME) { $env:DEGOOP_HOME } else { "$env:USERPROFILE\de-goop-mdm" }
 New-Item -ItemType Directory -Force -Path "$DeGoopHome\apks" | Out-Null
@@ -19,7 +86,7 @@ Log "Data directory: $DeGoopHome"
 
 # --- Android build-tools (aapt2, apksigner, zipalign) ---
 $BT = "$DeGoopHome\android-sdk\build-tools\34.0.0"
-if ($env:ANDROID_HOME -aand (Test-Path "$env:ANDROID_HOME\build-tools")) {
+if ($env:ANDROID_HOME -and (Test-Path "$env:ANDROID_HOME\build-tools")) {
     $BT = Get-ChildItem "$env:ANDROID_HOME\build-tools" | Sort-Object Name -Descending | Select-Object -First 1 | ForEach-Object { $_.FullName }
 }
 if (-not (Test-Path "$BT\apksigner.bat")) {

@@ -6,9 +6,160 @@ set -euo pipefail
 log() { echo "[de-goop] $*"; }
 fail() { echo "[de-goop] ERROR: $*" >&2; exit 1; }
 
-command -v python3 >/dev/null 2>&1 || fail "python3 is required (https://python.org/downloads)"
-command -v keytool >/dev/null 2>&1 || fail "A JDK is required (keytool) — install Java 17+"
+# --- Prerequisites: Python 3 + JDK 17+ (offer to install missing ones) ---
 command -v curl >/dev/null 2>&1 || fail "curl is required"
+
+java_major() {
+  local line ver
+  line=$(java -version 2>&1 | head -n 1) || return 1
+  ver=$(printf '%s' "$line" | sed -E 's/.*version "([^"]+)".*/\1/')
+  [[ -n "$ver" && "$ver" != "$line" ]] || return 1
+  if [[ "$ver" == 1.* ]]; then
+    ver=$(printf '%s' "$ver" | cut -d. -f2)
+  else
+    ver=$(printf '%s' "$ver" | cut -d. -f1)
+  fi
+  [[ "$ver" =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$ver"
+}
+
+python_ok() { command -v python3 >/dev/null 2>&1; }
+jdk_ok() {
+  command -v java >/dev/null 2>&1 && command -v keytool >/dev/null 2>&1 || return 1
+  local m
+  m=$(java_major) || return 1
+  [[ "$m" -ge 17 ]]
+}
+
+ask_yes_no() {
+  [[ -t 0 ]] || return 1
+  local reply
+  read -r -p "$1 [Y/n] " reply || return 1
+  reply=${reply:-Y}
+  [[ "$reply" =~ ^[Yy] ]]
+}
+
+# Run a command with sudo when needed (bash 3.2 compatible, no empty arrays).
+run_priv() {
+  if [[ $EUID -ne 0 ]] && command -v sudo >/dev/null 2>&1; then
+    sudo "$@"
+  else
+    "$@"
+  fi
+}
+
+install_python() {
+  case "$(uname -s)" in
+    Darwin)
+      command -v brew >/dev/null 2>&1 || return 1
+      brew install python
+      ;;
+    *)
+      if command -v apt-get >/dev/null 2>&1; then
+        run_priv apt-get update && run_priv apt-get install -y python3
+      elif command -v dnf >/dev/null 2>&1; then
+        run_priv dnf install -y python3
+      elif command -v yum >/dev/null 2>&1; then
+        run_priv yum install -y python3
+      elif command -v pacman >/dev/null 2>&1; then
+        run_priv pacman -S --needed --noconfirm python
+      elif command -v zypper >/dev/null 2>&1; then
+        run_priv zypper install -y python3
+      else
+        return 1
+      fi
+      ;;
+  esac
+}
+
+install_qrencode() {
+  case "$(uname -s)" in
+    Darwin)
+      command -v brew >/dev/null 2>&1 || return 1
+      brew install qrencode
+      ;;
+    *)
+      if command -v apt-get >/dev/null 2>&1; then
+        run_priv apt-get install -y qrencode
+      elif command -v dnf >/dev/null 2>&1; then
+        run_priv dnf install -y qrencode
+      elif command -v yum >/dev/null 2>&1; then
+        run_priv yum install -y qrencode
+      elif command -v pacman >/dev/null 2>&1; then
+        run_priv pacman -S --needed --noconfirm qrencode
+      elif command -v zypper >/dev/null 2>&1; then
+        run_priv zypper install -y qrencode
+      else
+        return 1
+      fi
+      ;;
+  esac
+}
+
+install_jdk() {
+  local prefix rc
+  case "$(uname -s)" in
+    Darwin)
+      command -v brew >/dev/null 2>&1 || return 1
+      brew install openjdk@17 || return 1
+      prefix="$(brew --prefix)/opt/openjdk@17"
+      export PATH="$prefix/bin:$PATH"
+      rc="$HOME/.zshrc"
+      if [[ -f "$HOME/.bashrc" && ! -f "$HOME/.zshrc" ]]; then rc="$HOME/.bashrc"; fi
+      if ! grep -q "openjdk@17" "$rc" 2>/dev/null; then
+        printf '\n# de-goop: OpenJDK 17\nexport PATH="%s/bin:$PATH"\n' "$prefix" >> "$rc"
+        log "Added OpenJDK 17 to PATH in $rc"
+      fi
+      ;;
+    *)
+      if command -v apt-get >/dev/null 2>&1; then
+        run_priv apt-get update && run_priv apt-get install -y openjdk-17-jdk-headless
+      elif command -v dnf >/dev/null 2>&1; then
+        run_priv dnf install -y java-17-openjdk-devel
+      elif command -v yum >/dev/null 2>&1; then
+        run_priv yum install -y java-17-openjdk-devel
+      elif command -v pacman >/dev/null 2>&1; then
+        run_priv pacman -S --needed --noconfirm jdk17-openjdk
+      elif command -v zypper >/dev/null 2>&1; then
+        run_priv zypper install -y java-17-openjdk-devel
+      else
+        return 1
+      fi
+      ;;
+  esac
+}
+
+if ! python_ok; then
+  log "Python 3 was not found."
+  if ask_yes_no "Install Python 3 automatically?"; then
+    log "Installing Python 3..."
+    install_python || fail "Automatic install failed. Install Python 3 yourself: https://www.python.org/downloads/"
+  else
+    fail "Install Python 3 yourself first: https://www.python.org/downloads/ (macOS: brew install python; Ubuntu/Debian: sudo apt install python3)"
+  fi
+fi
+python_ok || fail "python3 is still not available after install."
+
+if ! jdk_ok; then
+  log "A JDK 17+ (java + keytool) was not found."
+  if ask_yes_no "Install OpenJDK 17 automatically?"; then
+    log "Installing OpenJDK 17..."
+    install_jdk || fail "Automatic install failed. Install a JDK 17+ yourself: https://adoptium.net/"
+  else
+    fail "Install a JDK 17+ yourself first: https://adoptium.net/ (macOS: brew install openjdk@17; Ubuntu/Debian: sudo apt install openjdk-17-jdk)"
+  fi
+fi
+jdk_ok || fail "JDK 17+ is still not available after install (check that java/keytool are on PATH)."
+
+# --- qrencode (used by server.py to render the provisioning QR code) ---
+# Best effort: if it cannot be installed, server.py falls back to a built-in
+# pure-Python QR renderer, so this is never fatal.
+if ! command -v qrencode >/dev/null 2>&1; then
+  log "qrencode not found; trying to install it..."
+  install_qrencode || log "Could not install qrencode automatically; the server will use its built-in QR renderer."
+fi
+
+log "Prerequisites OK: Python $(python3 --version 2>&1 | awk '{print $2}'), Java $(java_major)."
 
 export DEGOOP_HOME="${DEGOOP_HOME:-$HOME/de-goop-mdm}"
 mkdir -p "$DEGOOP_HOME/apks"
@@ -23,7 +174,7 @@ else
   if [[ ! -x "$BT/apksigner" ]]; then
     log "Downloading Android build-tools 34.0.0..."
     case "$(uname -s)" in
-      Darwin) PKG="build-tools_r34-macos.zip" ;;
+      Darwin) PKG="build-tools_r34-macosx.zip" ;;
       *)      PKG="build-tools_r34-linux.zip" ;;
     esac
     curl -fL "https://dl.google.com/android/repository/$PKG" -o /tmp/degoop-build-tools.zip
@@ -51,8 +202,11 @@ if [[ ! -f "$KEYSTORE" ]]; then
   chmod 600 "$KEYSTORE" "$PROPS"
   log "Key created: $KEYSTORE (keep it safe — it signs all future updates)"
 fi
-# shellcheck disable=SC1090
-source <(grep -E '^(storepass|keypass)=' "$PROPS")
+# Read the passwords back explicitly: 'source <(...)' process substitution is
+# unreliable on macOS' bash 3.2 under 'set -u' (variables end up unbound).
+storepass=$(sed -n 's/^storepass=//p' "$PROPS" | head -n 1)
+keypass=$(sed -n 's/^keypass=//p' "$PROPS" | head -n 1)
+[[ -n "$storepass" && -n "$keypass" ]] || fail "Could not read signing passwords from $PROPS"
 
 # --- Download prebuilt unsigned app + server if missing ---
 BASE_URL="https://github.com/wjvdb/de-goop/releases/latest/download"
@@ -60,12 +214,118 @@ BASE_URL="https://github.com/wjvdb/de-goop/releases/latest/download"
   curl -fL "$BASE_URL/dumbphone-dpc-unsigned.apk" -o "$DEGOOP_HOME/dumbphone-dpc-unsigned.apk"
 [[ -f "$DEGOOP_HOME/server.py" ]] || curl -fL "$BASE_URL/server.py" -o "$DEGOOP_HOME/server.py"
 
+# --- Fix for ARM64 Linux: x86_64 build-tools need emulation ---
+# Google ships Linux build-tools as x86-64 ELF binaries. On ARM64 Linux,
+# we use qemu-x86_64-static (provided by the arm64 qemu-user-static package)
+# to run them directly, avoiding the need for binfmt + the x86_64 dynamic linker.
+#
+# Note: 'qemu-user-static' is available as an arm64 package even when cross-arch
+# repos are missing — so we skip 'apt-get update' (which fails for missing amd64
+# dists) and just install directly.
+QEMU_X86=""
+if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
+  log "ARM64 Linux detected; setting up x86_64 emulation via qemu."
+
+  # Try to install qemu-user-static (the arm64 package provides
+  # qemu-x86_64-static for running x86_64 binaries).  We skip
+  # apt-get update because noble-ports doesn't cross-distribute amd64
+  # packages, so the amd64 dists always return 404.
+  if run_priv apt-get install -y qemu-user-static >/dev/null; then
+    QEMU_X86="$(command -v qemu-x86_64-static 2>/dev/null)"
+    if [[ -n "$QEMU_X86" ]]; then
+      log "qemu-x86_64-static found at $QEMU_X86."
+    else
+      log "WARNING: qemu-user-static installed but qemu-x86_64-static not found."
+      log "  Building will likely fail on ARM64."
+    fi
+  else
+    log "WARNING: Could not install qemu-user-static. Build-tools will fail on ARM64."
+    log "  Manual fix: sudo apt-get install -y qemu-user-static"
+  fi
+
+  # qemu-x86_64-static needs the x86_64 dynamic linker (/lib64/ld-linux-x86-64.so.2)
+  # on the host filesystem.  noble-ports doesn't provide libc6:amd64, so we download
+  # the linker directly from the full Ubuntu amd64 archives.
+  if [[ -n "$QEMU_X86" && ! -e /lib64/ld-linux-x86-64.so.2 ]]; then
+    log "x86_64 linker missing; downloading from Ubuntu archives..."
+
+    # Detect the system's glibc version from the ARM64 ld-linux-aarch64.so.1 file.
+    GLIBC_MAJOR=""
+    for LD_PATH in /lib64/ld-linux-aarch64.so.1 /lib/ld-linux-aarch64.so.1; do
+      if [[ -x "$LD_PATH" ]]; then
+        GLIBC_MAJOR="$($LD_PATH --version 2>&1 | grep -oP 'GLIBC [0-9]+\.[0-9]+' | awk '{print $2}' || true)"
+        break
+      fi
+    done
+    # Noble (24.04) default is glibc 2.39.
+    [[ -z "$GLIBC_MAJOR" ]] && GLIBC_MAJOR="2.39"
+
+    # Try multiple possible noble sub-versions.  The exact version number
+    # (0ubuntu1, 0ubuntu6, etc.) varies by server image build.
+    FOUND=false
+    for SUBVER in 0ubuntu{1,2,3,4,5,6,7,8,9,10}; do
+      LIBC6_DEB="libc6_${GLIBC_MAJOR}-${SUBVER}_amd64.deb"
+      LIBC6_URL="http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/$LIBC6_DEB"
+      if curl -sIL -o /tmp/degoop-libc6.deb "$LIBC6_URL" 2>/dev/null && \
+         file /tmp/degoop-libc6.deb | grep -q "Debian"; then
+        log "  Found: $LIBC6_DEB"
+        FOUND=true
+        break
+      fi
+    done
+
+    if [[ "$FOUND" == true ]]; then
+      mkdir -p /tmp/degoop-libc6-extract
+      run_priv dpkg -x /tmp/degoop-libc6.deb /tmp/degoop-libc6-extract
+      # The linker may be in ./lib/x86_64-linux-gnu/ or ./lib64/
+      for LD_SRC in /tmp/degoop-libc6-extract/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 \
+                    /tmp/degoop-libc6-extract/lib64/ld-linux-x86-64.so.2; do
+        if [[ -f "$LD_SRC" ]]; then
+          run_priv install -m 755 "$LD_SRC" /lib64/ld-linux-x86-64.so.2
+          log "x86_64 linker installed from $LIBC6_DEB (glibc $GLIBC_MAJOR)."
+          rm -rf /tmp/degoop-libc6.*
+          break
+        fi
+      done
+      if [[ ! -e /lib64/ld-linux-x86-64.so.2 ]]; then
+        log "WARNING: libc6 deb downloaded but linker not found inside."
+        log "  Tried: $LIBC6_URL"
+        log "  Manual fix: download $LIBC6_DEB from the Ubuntu archive and extract"
+        log "  the linker (ld-linux-x86-64.so.2) to /lib64/ld-linux-x86-64.so.2"
+        rm -rf /tmp/degoop-libc6.*
+      fi
+    else
+      log "WARNING: Could not find x86_64 libc6 deb in Ubuntu archives."
+      log "  Tried glibc $GLIBC_MAJOR sub-versions 0ubuntu{1..10}."
+      log "  Your glibc version may differ, or noble-ports may not provide"
+      log "  the x86_64 libc6 package."
+      log "  Manual fix: download the correct x86_64 libc6 deb from"
+      log "    http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/"
+      log "  (look for libc6_<version>_amd64.deb matching your system),"
+      log "  then extract and install the linker:"
+      log "    dpkg -x <file>.deb /tmp/degoop-libc6"
+      log "    sudo install -m 755 /tmp/degoop-libc6/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2"
+    fi
+  fi
+fi
+# (If not ARM64, QEMU_X86 stays empty and tools run natively.)
+
 # --- Sign ---
 BT="$ANDROID_HOME/build-tools/34.0.0"
 [[ -x "$BT/apksigner" ]] || fail "Android build-tools not found at $BT"
 log "Signing dumbphone-dpc.apk..."
-"$BT/zipalign" -f -p 4 "$DEGOOP_HOME/dumbphone-dpc-unsigned.apk" /tmp/degoop-aligned.apk
-"$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias degoop-key \
+
+# Helper: run a build-tool, using qemu-x86_64-static on ARM64 if available.
+run_bt() {
+  if [[ -n "$QEMU_X86" ]]; then
+    "$QEMU_X86" "$@"
+  else
+    "$@"
+  fi
+}
+
+run_bt "$BT/zipalign" -f -p 4 "$DEGOOP_HOME/dumbphone-dpc-unsigned.apk" /tmp/degoop-aligned.apk
+run_bt "$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias degoop-key \
   --ks-pass "pass:$storepass" --key-pass "pass:$keypass" \
   --out "$DEGOOP_HOME/dumbphone-dpc.apk" /tmp/degoop-aligned.apk
 
