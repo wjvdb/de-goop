@@ -231,10 +231,6 @@ object AppBlocklist {
         return true
     }
 
-    private val ALLOWED_BROWSER_PACKAGES = setOf(
-        "de.baumann.browser" // FOSS Browser (managed/filtered build)
-    )
-
     private val DENYLIST_KEYWORDS = listOf(
         "tiktok", "musically", "instagram", "snapchat", "pinterest", "bereal", "be.real",
         "reddit", "tumblr", "twitch", "likee", "triller", "clapper", "bigo.live", "bigolive",
@@ -321,7 +317,6 @@ object AppBlocklist {
     fun isBlocked(packageName: String, browserHandlers: Set<String>, userBlocked: Set<String>): Boolean {
         if (packageName == "com.local.dumbphonedpc") return false
         if (PROTECTED_PACKAGES.contains(packageName)) return false
-        if (ALLOWED_BROWSER_PACKAGES.contains(packageName)) return false
         if (ALLOWLIST_PACKAGES.contains(packageName)) return false
         if (DENYLIST_PACKAGES.contains(packageName)) return true
         if (userBlocked.contains(packageName)) return true

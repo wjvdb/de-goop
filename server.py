@@ -2,7 +2,7 @@
 """
 Local MDM Provisioning & Managed APK Server (port 4466).
 
-Serves the signed Dumbphone DPC APK,
+Serves the signed de-goop DPC APK,
 any drop-in APKs in ~/dumbphone-mdm/apks/, the /api/apps catalog for the on-device
 Device Owner APK manager, and the Android Enterprise provisioning QR webpage.
 """
@@ -1448,10 +1448,10 @@ def build_managed_apk_entries(base_url: str) -> list[dict[str, object]]:
     """Return metadata for all managed APKs served by this gateway."""
     sources: list[tuple[str, Path, str, str]] = [
         (
-            "Dumbphone DPC & Filtered Browser",
+            "de-goop DPC",
             APK_PATH,
             "/dumbphone-dpc.apk",
-            "Device Owner policy enforcer, filtered WebView browser, and MDM Apps manager",
+            "Device Owner policy enforcer, local DNS VPN, and MDM Apps manager (not a browser)",
         ),
     ]
     if EXTRA_APKS_DIR.is_dir():
@@ -2064,13 +2064,13 @@ def render_index_html(
         <div class="card">
           <h2>How to Scan &amp; Lock the Phone</h2>
           <div class="callout">
-            <strong>Important:</strong> Android only allows QR Device Owner lockdown from a <strong>factory-reset Welcome screen</strong>. Once enrolled, open the <strong>MDM Apps</strong> icon on the phone to update the browser/DPC in-place and install other apps silently without wiping.
+            <strong>Important:</strong> Android only allows QR Device Owner lockdown from a <strong>factory-reset Welcome screen</strong>. Once enrolled, open <strong>de-goop</strong> on the phone to update the DPC in-place and install other apps silently without wiping.
           </div>
           <ol class="steps">
             <li><strong>Factory reset</strong> the Android phone so it starts at the initial <strong>Welcome / Start</strong> setup screen.</li>
             <li>Tap any blank area around the Welcome title <strong>6 times in rapid succession</strong> until the Android QR setup camera opens.</li>
             <li>Connect to your local Wi-Fi (<code>{html.escape(selected_host)}</code> subnet) when prompted — or embed Wi-Fi credentials in the QR on the left.</li>
-            <li>Scan the QR code on the left. Android downloads <code>dumbphone-dpc.apk</code> from port <code>{PORT}</code>, activates Device Owner MDM, keeps global DNS unfiltered, and launches with <strong>Filtered Browser</strong> + <strong>MDM Apps</strong>.</li>
+            <li>Scan the QR code on the left. Android downloads <code>dumbphone-dpc.apk</code> from port <code>{PORT}</code>, activates Device Owner MDM, and starts de-goop with the <strong>local DNS VPN</strong> and <strong>MDM Apps</strong> manager. de-goop is not a browser.</li>
           </ol>
         </div>
 
@@ -2091,14 +2091,14 @@ def render_index_html(
             <div><code>{ADMIN_COMPONENT}</code></div>
             <div class="k">Signer SHA-256 (B64)</div>
             <div><code>{html.escape(str(meta["cert_sha256_base64"]))}</code></div>
-            <div class="k">Global DNS Policy</div>
-            <div>Three modes: <strong>unlocked</strong> = adblock-only DNS (ads/porn/fake news blocked, messaging allowed); <strong>soft lock</strong> = social blocking with escalating timed unlock windows (5 min use / 10 min break, doubling each use up to one year); <strong>perma lock</strong> = social blocking permanently. Chrome additionally enforces a managed <code>URLBlocklist</code>.</div>
+            <div class="k">DNS Filtering</div>
+            <div>Two modes: <strong>DNS VPN on</strong> = local VPN filtering DNS against the Steven Black hosts blocklist (ads/malware/porn/gambling blocked; WhatsApp/Signal and Android Auto allowed); <strong>VPN off (filtered DNS only)</strong> = strict Control D filtered Private DNS with always-on VPN cleared. Chrome additionally enforces a managed <code>URLBlocklist</code>.</div>
             <div class="k">Restrictions</div>
-            <div><code>DISALLOW_INSTALL_UNKNOWN_SOURCES</code>, <code>DISALLOW_SAFE_BOOT</code>, <code>DISALLOW_FACTORY_RESET</code>, <code>DISALLOW_ADD_USER</code>, <code>DISALLOW_DEBUGGING_FEATURES</code></div>
+            <div><code>DISALLOW_INSTALL_UNKNOWN_SOURCES</code>, <code>DISALLOW_SAFE_BOOT</code>, <code>DISALLOW_FACTORY_RESET</code>, <code>DISALLOW_ADD_USER</code>, <code>DISALLOW_CONFIG_PRIVATE_DNS</code>, <code>DISALLOW_DEBUGGING_FEATURES</code>; <code>DISALLOW_CONFIG_DATE_TIME</code> is applied only during the factory-reset countdown.</div>
             <div class="k">App Enforcement</div>
             <div>Default-allow Play Store + instant suspension/hiding of social feeds &amp; third-party browsers (<code>ACTION_PACKAGE_ADDED</code> + boot sweep)</div>
             <div class="k">Embedded Blocklist</div>
-            <div>{mapped_domains:,} blocked host records ({total_lines:,} lines) in <code>assets/hosts.txt</code>, synced daily via <code>HostsSyncWorker</code>, plus hardcoded main social domains (YouTube, Douyin) in <code>FilteredWebViewActivity</code></div>
+            <div>{mapped_domains:,} blocked host records ({total_lines:,} lines) synced daily via <code>HostsSyncWorker</code> into on-device <code>filesDir/hosts.txt</code> for the local DNS VPN, plus hardcoded social domains in Chrome's managed <code>URLBlocklist</code></div>
           </div>
         </div>
 

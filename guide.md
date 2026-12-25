@@ -49,10 +49,12 @@ Keep this computer on and connected to the same Wi-Fi as the phone while enrolli
 3. Connect to Wi-Fi, then **scan the QR code** shown in your browser.
 4. The phone downloads de-goop, becomes Device Owner, and locks down.
 
-After enrollment, open **de-goop** on the phone to browse and install available apps.
-While unlocked, DNS blocks ads/porn/fake news but allows messaging so WhatsApp/Signal signup
-works. When signup is done, press **Lock DNS (permanent)** in de-goop to also block social
-media sites everywhere. The lock is one-way.
+After enrollment, open **de-goop** on the phone. It is a Device Owner policy app and MDM apps manager — **not a browser**:
+
+- **Server / F-Droid / Invite** tabs: install approved APKs from your local server, browse F-Droid, or host the provisioning page for a friend.
+- **DNS VPN toggle**: on by default, routing DNS through a local VPN with the Steven Black hosts blocklist (ads, malware, porn, gambling); WhatsApp/Signal and Android Auto are allowed. **Turn off VPN (filtered DNS only)** switches to strict Control D filtered Private DNS without an always-on VPN.
+- **Factory reset phone**: starts a **168-hour** countdown (raisable in 24-hour steps, never lowered), followed by a 24-hour window. When the window opens, de-goop shows a 30-second "please stick around" prompt before enabling the reset button; **I'll stay** cancels it.
+- Chrome is kept as the system WebView provider with a managed `URLBlocklist`; other third-party browsers are blocked by default, and `DISALLOW_CONFIG_DATE_TIME` is enforced only during the factory-reset countdown.
 
 ## Invite a friend (no computer needed)
 

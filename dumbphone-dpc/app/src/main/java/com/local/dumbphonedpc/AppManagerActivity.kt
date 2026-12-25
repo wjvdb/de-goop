@@ -232,7 +232,7 @@ class AppManagerActivity : AppCompatActivity() {
         val isDo = dpm?.isDeviceOwnerApp(packageName) == true
         modeBadge = TextView(this).apply {
             text = if (isDo) {
-                "Device Owner active — silent installs enabled. Social/media apps and third-party browsers are blocked; the browser filters sites locally."
+                "Device Owner active — silent installs enabled. Social/media apps and third-party browsers are blocked; local DNS VPN and Chrome URLBlocklist filter the web."
             } else {
                 "Standard mode (not Device Owner). App blocking is limited without device owner privileges."
             }

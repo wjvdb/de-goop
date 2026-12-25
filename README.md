@@ -32,7 +32,7 @@ Android ships with enterprise management (MDM) built right in—the same lock-do
 
 - **Real enforcement, not willpower** — Device Owner mode locks down an app denylist so distracting apps can't just creep back on during a weak moment.
 - **Local DNS VPN + VPN-off mode *(new in v2.0)*** — Filter distractions locally at the network level, with a VPN-off mode when you need it.
-- **Filtered browsing & Chrome URL blocking** — Keep the web useful with a built-in filtered WebView browser and Chrome URL blocking, without leaving an open door for doomscrolling.
+- **Chrome URL blocking & network-wide DNS filtering** — Chrome enforces a managed `URLBlocklist` and the local DNS VPN filters hosts across the phone; de-goop is not a browser.
 - **Silent app installs from your own server** — Push only the apps you approve straight from your computer (HTTP server on port `4466`).
 - **100% yours & self-hosted** — Your signing key is generated locally on your computer. Signing keys, APKs, and downloaded blocklists stay out of git.
 - **Works everywhere** — Setup runs on macOS, Linux, and Windows.
