@@ -7,7 +7,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.Typeface
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -18,6 +21,7 @@ import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -79,6 +83,9 @@ class AppManagerActivity : AppCompatActivity() {
     private lateinit var uninstallTimeoutBtn: Button
     private lateinit var uninstallStatus: TextView
     private var uninstallTick: Job? = null
+    private var pleadDialog: androidx.appcompat.app.AlertDialog? = null
+    private var pleadJob: Job? = null
+    private var pleadShownForWindowEnd: Long = 0L
     private var inviteServer: InviteServer? = null
     private lateinit var serverRow: LinearLayout
     private lateinit var fdroidRow: LinearLayout
@@ -138,6 +145,7 @@ class AppManagerActivity : AppCompatActivity() {
     override fun onDestroy() {
         activeJob?.cancel()
         uninstallTick?.cancel()
+        pleadJob?.cancel()
         inviteServer?.stop()
         try {
             unregisterReceiver(installResultReceiver)
@@ -408,7 +416,7 @@ class AppManagerActivity : AppCompatActivity() {
         uninstallTimeoutBtn = Button(this).apply {
             text = "Change timeout (+24 h)"
             setOnClickListener {
-                val raised = UninstallManager.extendTimeout(this@AppManagerActivity)
+                val raised = FactoryResetManager.extendTimeout(this@AppManagerActivity)
                 Toast.makeText(
                     this@AppManagerActivity,
                     "Timeout raised to ${raised / 3_600_000L} h (can only be raised)",
@@ -1121,64 +1129,143 @@ class AppManagerActivity : AppCompatActivity() {
         }
     }
 
-    /** Uninstall button: starts the countdown from idle, opens device-admin
-     *  settings during the uninstall window. */
     private fun onUninstallClick() {
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
         if (dpm?.isDeviceOwnerApp(packageName) != true) {
             Toast.makeText(this, "Device Owner required", Toast.LENGTH_SHORT).show()
             return
         }
-        when (UninstallManager.phase(this)) {
-            UninstallManager.PHASE_IDLE -> androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("Start uninstall countdown?")
+        when (FactoryResetManager.phase(this)) {
+            FactoryResetManager.PHASE_IDLE -> androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Start factory reset countdown?")
                 .setMessage(
-                    "Uninstall becomes available after " +
-                        "${UninstallManager.timeoutMs(this) / 3_600_000L} h, then stays available " +
+                    "Factory reset becomes available after " +
+                        "${FactoryResetManager.timeoutMs(this) / 3_600_000L} h, then stays available " +
                         "for a 24 h window. If the window passes unused, it resets. " +
                         "You can raise the timeout (never lower) while the sequence is active."
                 )
                 .setPositiveButton("Start") { _, _ ->
-                    UninstallManager.start(this)
+                    FactoryResetManager.start(this)
                     updateUninstallUi()
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
-            UninstallManager.PHASE_WINDOW -> {
-                statusBanner.text = "Uninstall window open — deactivate de-goop in device " +
-                    "admin settings, then uninstall from Settings → Apps."
-                // ACTION_DEVICE_ADMIN_SETTINGS is hidden API; use its action string.
-                startActivity(Intent("android.settings DEVICE_ADMIN_SETTINGS"))
+            FactoryResetManager.PHASE_WINDOW -> showStickAroundDialog()
+        }
+    }
+
+    private fun loadPleadDrawable(): Drawable? = try {
+        val source = ImageDecoder.createSource(assets, "stop-it-get-some-help.gif")
+        ImageDecoder.decodeDrawable(source).also {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && it is AnimatedImageDrawable) it.start()
+        }
+    } catch (_: Exception) {
+        try { assets.open("stop-it-get-some-help.gif").use { Drawable.createFromStream(it, null) } }
+        catch (_: Exception) { null }
+    }
+
+    private fun showStickAroundDialog() {
+        if (isFinishing || isDestroyed || pleadDialog?.isShowing == true) return
+        val drawable = loadPleadDrawable()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(16), dp(12), dp(16), dp(8))
+        }
+        if (drawable != null) {
+            val img = ImageView(this).apply {
+                setImageDrawable(drawable)
+                adjustViewBounds = true
+                maxHeight = dp(220)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+            container.addView(img, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        val message = TextView(this).apply {
+            text = "Stop it, get some help. Please stick around — your phone is fine."
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        container.addView(message)
+        val countdown = TextView(this).apply {
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, 0)
+        }
+        container.addView(countdown)
+
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Please stick around")
+            .setView(container)
+            .setPositiveButton("Factory reset anyway") { _, _ ->
+                if (!FactoryResetManager.performFactoryReset(this@AppManagerActivity)) {
+                    Toast.makeText(this@AppManagerActivity, "Factory reset could not be started", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("I'll stay") { _, _ ->
+                FactoryResetManager.reset(this@AppManagerActivity)
+                statusBanner.text = "Glad you're staying."
                 updateUninstallUi()
+            }
+            .setCancelable(false)
+            .create()
+        pleadDialog = dialog
+        dialog.setOnDismissListener {
+            pleadJob?.cancel()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && drawable is AnimatedImageDrawable) {
+                drawable.stop()
+            }
+        }
+        dialog.show()
+        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+        pleadJob?.cancel()
+        pleadJob = scope.launch {
+            val totalSeconds = FactoryResetManager.PLEAD_MS / 1000L
+            for (left in totalSeconds downTo 1L) {
+                countdown.text = "Factory reset unlocks in $left s…"
+                delay(1000L)
+            }
+            countdown.text = "If you really want to go, the button is yours."
+            if (dialog.isShowing) {
+                dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
             }
         }
     }
 
-    /** Refresh uninstall button labels/visibility from persisted state. */
+    /** Refresh factory reset button labels/visibility from persisted state. */
     private fun updateUninstallUi() {
         if (!::uninstallBtn.isInitialized) return
         val now = System.currentTimeMillis()
-        val timeoutHours = UninstallManager.timeoutMs(this) / 3_600_000L
-        when (UninstallManager.phase(this)) {
-            UninstallManager.PHASE_COUNTDOWN -> {
-                uninstallBtn.text = "Uninstall in ${formatRemaining(UninstallManager.phaseEnd(this) - now)}"
+        val timeoutHours = FactoryResetManager.timeoutMs(this) / 3_600_000L
+        val phase = FactoryResetManager.phase(this)
+        when (phase) {
+            FactoryResetManager.PHASE_COUNTDOWN -> {
+                uninstallBtn.text = "Factory reset in ${formatRemaining(FactoryResetManager.phaseEnd(this) - now)}"
                 uninstallBtn.isEnabled = false
                 uninstallTimeoutBtn.visibility = android.view.View.VISIBLE
                 uninstallTimeoutBtn.text = "Change timeout (+24 h) — now $timeoutHours h"
                 uninstallStatus.text = "Countdown running. The timeout can be raised (never lowered) until the reset."
             }
-            UninstallManager.PHASE_WINDOW -> {
-                uninstallBtn.text = "Uninstall now — window ${formatRemaining(UninstallManager.phaseEnd(this) - now)}"
+            FactoryResetManager.PHASE_WINDOW -> {
+                uninstallBtn.text = "Factory reset now — window ${formatRemaining(FactoryResetManager.phaseEnd(this) - now)}"
                 uninstallBtn.isEnabled = true
                 uninstallTimeoutBtn.visibility = android.view.View.VISIBLE
                 uninstallTimeoutBtn.text = "Change timeout (+24 h) — now $timeoutHours h"
-                uninstallStatus.text = "Window open: deactivate device admin in Settings, then uninstall the app. If the window passes, it resets."
+                uninstallStatus.text = "Factory reset window open."
+                val windowEnd = FactoryResetManager.phaseEnd(this)
+                if (pleadShownForWindowEnd != windowEnd && !isFinishing && !isDestroyed) {
+                    showStickAroundDialog()
+                    pleadShownForWindowEnd = windowEnd
+                }
             }
             else -> {
-                uninstallBtn.text = "Uninstall de-goop"
+                uninstallBtn.text = "Factory reset phone"
                 uninstallBtn.isEnabled = true
                 uninstallTimeoutBtn.visibility = android.view.View.GONE
-                uninstallStatus.text = "Uninstall starts with a $timeoutHours h countdown, then a 24 h window."
+                uninstallStatus.text = "Factory reset starts with a $timeoutHours h countdown, then a 24 h window."
             }
         }
     }
