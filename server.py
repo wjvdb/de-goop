@@ -20,6 +20,8 @@ import ipaddress
 import json
 import os
 import re
+import shutil
+import socket
 import subprocess
 import threading
 import urllib.parse
@@ -32,7 +34,6 @@ from pathlib import Path
 #   DEGOOP_HOME     - data directory (APK, apks/, hosts, QR artifacts)
 #   ANDROID_HOME    - Android SDK location, used to find aapt2/apksigner
 #   AAPT2_BIN / APKSIGNER_BIN - explicit tool paths override everything
-import shutil
 # 
 # QR Code generator library (Python)
 # 
@@ -1257,41 +1258,143 @@ def record_event(kind: str, client_ip: str, detail: str) -> None:
         RECENT_EVENTS.appendleft({"time": ts, "kind": kind, "ip": client_ip, "detail": detail})
 
 
-def detect_candidate_ips() -> list[str]:
-    """Return usable non-loopback, non-docker IPv4 addresses sorted with LAN first."""
-    candidates: list[str] = []
+_SKIP_IFACE_KEYWORDS = (
+    "docker", "br-", "veth", "virbr", "vmware", "vbox", "virtualbox", "vethernet",
+    "loopback", "pseudo", "isatap", "teredo", "tunnel", "bluetooth",
+)
+_TAILSCALE_KEYWORDS = ("tailscale",)
+
+
+def _run_ip_command(cmd: list[str], timeout: float = 3.0) -> str | None:
+    """Best-effort run of an IP-discovery helper; returns stdout or None."""
     try:
-        out = subprocess.check_output(
-            ["ip", "-4", "-o", "addr", "show", "scope", "global"],
+        return subprocess.check_output(
+            cmd,
             text=True,
-            timeout=3,
+            errors="replace",
+            timeout=timeout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
         )
+    except Exception:
+        return None
+
+
+def _valid_ipv4(ip_str: str | None) -> str | None:
+    if not ip_str:
+        return None
+    try:
+        ip_obj = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return None
+    if ip_obj.version != 4:
+        return None
+    if ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified:
+        return None
+    return str(ip_obj)
+
+
+def _is_skipped_iface(iface: str) -> bool:
+    lower = iface.lower()
+    if any(k in lower for k in _TAILSCALE_KEYWORDS):
+        return False
+    return any(k in lower for k in _SKIP_IFACE_KEYWORDS)
+
+
+def _collect_ip_candidates() -> list[tuple[str, str]]:
+    """Collect (interface_name, ipv4) pairs from whatever discovery tools exist."""
+    found: list[tuple[str, str]] = []
+    seen: set[str] = set()
+
+    def add(iface: str, ip_str: str | None) -> None:
+        ip_str = _valid_ipv4(ip_str)
+        if not ip_str or ip_str in seen:
+            return
+        seen.add(ip_str)
+        found.append((iface, ip_str))
+
+    # Linux: `ip -4 -o addr show scope global`
+    out = _run_ip_command(["ip", "-4", "-o", "addr", "show", "scope", "global"])
+    if out:
         for line in out.splitlines():
             parts = line.split()
             if len(parts) < 4:
                 continue
             iface = parts[1]
-            ip_cidr = parts[3]
-            ip_str = ip_cidr.split("/")[0]
-            if iface.startswith(("docker", "br-", "veth", "virbr")):
+            ip_str = parts[3].split("/")[0]
+            if _is_skipped_iface(iface):
                 continue
+            add(iface, ip_str)
+
+    # macOS / BSD: `ifconfig`
+    out = _run_ip_command(["ifconfig"])
+    if out:
+        current = ""
+        for line in out.splitlines():
+            m = re.match(r"^([A-Za-z0-9_.:-]+):(?:\s|$)", line)
+            if m:
+                current = m.group(1).strip()
+                continue
+            m = re.search(r"\binet\s+(\d+(?:\.\d+){3})", line)
+            if m and current and not _is_skipped_iface(current):
+                add(current, m.group(1))
+
+    # Windows (or anything else providing ipconfig): `ipconfig /all`
+    if shutil.which("ipconfig"):
+        out = _run_ip_command(["ipconfig", "/all"] if sys.platform.startswith("win") else ["ipconfig"])
+        if out:
+            current = ""
+            for line in out.splitlines():
+                m = re.match(r"^([^:\r\n][^:\r\n]*adapter\s+[^:\r\n]+):", line)
+                if m:
+                    current = m.group(1).strip()
+                    continue
+                m = re.search(r"IPv4 Address[^:\r\n]*:\s*(\d+(?:\.\d+){3})", line)
+                if m and current and not _is_skipped_iface(current):
+                    add(current, m.group(1))
+
+    # Fallback: source address of the default route (works on every platform;
+    # a UDP "connect" sends no traffic). Only used when no interface tool worked.
+    if not found:
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
-                ip_obj = ipaddress.ip_address(ip_str)
-            except ValueError:
-                continue
-            if ip_obj.is_private and not iface.startswith("tailscale"):
-                candidates.insert(0, ip_str)
-            else:
-                candidates.append(ip_str)
-    except Exception:
-        pass
+                sock.connect(("1.1.1.1", 443))
+                add("default-route", sock.getsockname()[0])
+            finally:
+                sock.close()
+        except Exception:
+            pass
+
+    return found
+
+
+def detect_candidate_ips() -> list[str]:
+    """Return usable non-loopback, non-virtual IPv4 addresses, LAN first."""
+    lan: list[str] = []
+    public: list[str] = []
+    tailscale: list[str] = []
     seen: set[str] = set()
-    unique: list[str] = []
-    for ip_str in candidates:
-        if ip_str not in seen:
-            seen.add(ip_str)
-            unique.append(ip_str)
-    return unique or ["127.0.0.1"]
+    for iface, ip_str in _collect_ip_candidates():
+        if ip_str in seen:
+            continue
+        seen.add(ip_str)
+        try:
+            ip_obj = ipaddress.ip_address(ip_str)
+        except ValueError:
+            continue
+        lower = iface.lower()
+        is_tailscale = any(k in lower for k in _TAILSCALE_KEYWORDS)
+        if ip_obj.is_private:
+            if is_tailscale:
+                tailscale.append(ip_str)
+            else:
+                lan.append(ip_str)
+        else:
+            public.append(ip_str)
+    if lan or public or tailscale:
+        return lan + public + tailscale
+    return ["127.0.0.1"]
 
 
 def parse_apk_badging(apk_path: Path) -> dict[str, str | int]:

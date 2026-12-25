@@ -22,12 +22,20 @@ class DnsFailoverWorker(appContext: Context, params: WorkerParameters) :
     CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        PrivateDnsManager.enforceDefaultDns(applicationContext)
+        // Always-on local DNS VPN (or strict remote Private DNS while an external VPN runs).
+        DnsVpnManager.enforce(applicationContext)
+        if (!DnsVpnManager.isVpnOff(applicationContext) &&
+            !DnsVpnManager.isExternalVpnMode(applicationContext) &&
+            (!DnsVpnManager.isRunning(applicationContext) || DnsVpnManager.isStale(applicationContext))
+        ) {
+            DnsVpnManager.restart(applicationContext)
+        }
         try {
             val dpm = applicationContext.getSystemService(Context.DEVICE_POLICY_SERVICE)
                 as? DevicePolicyManager
             if (dpm != null && dpm.isDeviceOwnerApp(applicationContext.packageName)) {
                 val admin = DumbphoneDeviceAdminReceiver.getComponentName(applicationContext)
+                ChromePolicyManager.applyChromePolicies(applicationContext)
                 AppBlocklist.enforceAllInstalled(applicationContext, dpm, admin)
             }
         } catch (_: Exception) {}

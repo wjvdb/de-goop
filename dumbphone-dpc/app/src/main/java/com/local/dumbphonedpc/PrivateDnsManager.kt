@@ -5,16 +5,15 @@ import android.content.Context
 import android.os.Build
 
 /**
- * Private DNS modes:
- *  - UNLOCKED (default): AdGuard adblock-only — ads/porn/fake news blocked, messaging allowed.
- *  - SOFT LOCK: social blocking (Control D) active, but the user can request timed unlock
- *    windows for messaging. First window is 5 minutes, then a break of double that (10 min).
- *    Each use doubles both the window and the break (10/20, 20/40, 40/80, ...), capped at
- *    one year. State persists in app preferences.
- *  - PERMA LOCK: social blocking permanently; the lock button never returns.
+ * Legacy remote Private DNS modes. Superseded by the local DNS VPN
+ * ([DnsVpnManager]): all lock/soft-lock entry points now enforce the
+ * always-on local DNS VPN instead of switching to a remote DNS host.
+ * The old helpers are kept so existing call sites compile; [setHost] is
+ * only used for the opportunistic reset.
  */
 object PrivateDnsManager {
     const val SOCIAL_HOST = "no-ads-malware-porn-gambling-social.freedns.controld.com"
+    const val FILTERED_HOST = "no-ads-malware-porn-gambling.freedns.controld.com"
     const val ADBLOCK_HOST = "dns.adguard-dns.com"
 
     private const val PREFS_NAME = "dns_lock"
@@ -33,7 +32,7 @@ object PrivateDnsManager {
 
     fun lock(context: Context) {
         prefs(context).edit().putBoolean(KEY_LOCKED, true).apply()
-        setHost(context, SOCIAL_HOST)
+        DnsVpnManager.enforce(context)
     }
 
     // ---- soft lock ----
@@ -51,51 +50,52 @@ object PrivateDnsManager {
             .putLong(KEY_NEXT_ALLOWED, 0)
             .putLong(KEY_WINDOW_END, 0)
             .apply()
-        setHost(context, SOCIAL_HOST)
+        DnsVpnManager.enforce(context)
     }
 
-    /**
-     * Start an unlock window if the cooldown has passed.
-     * Returns the window length in minutes, or -1 if still cooling down.
-     * Doubles the durations for next time, capped at one year.
-     */
     fun startSoftWindow(context: Context): Long {
-        val now = System.currentTimeMillis()
-        if (now < nextAllowed(context)) return -1
-        val useMin = useMinutes(context)
-        val breakMin = (useMin * 2).coerceAtMost(YEAR_MIN)
-        val windowEnd = now + useMin * 60_000L
-        prefs(context).edit()
-            .putLong(KEY_WINDOW_END, windowEnd)
-            .putLong(KEY_NEXT_ALLOWED, windowEnd + breakMin * 60_000L)
-            .putLong(KEY_USE_MIN, (useMin * 2).coerceAtMost(YEAR_MIN))
-            .apply()
-        setHost(context, ADBLOCK_HOST)
-        return useMin
+        // No remote-DNS unlock windows any more: the local VPN whitelists
+        // Signal/WhatsApp permanently. Keep the signature for callers.
+        return -1
     }
 
-    /** Normal enforcement, derived from persisted state. */
+    /** Normal enforcement: always-on local DNS VPN, remote Private DNS off. */
     fun enforceDefaultDns(context: Context) {
-        when {
-            isLocked(context) -> setHost(context, SOCIAL_HOST)
-            isSoftLocked(context) -> {
-                val active = System.currentTimeMillis() < windowEnd(context)
-                setHost(context, if (active) ADBLOCK_HOST else SOCIAL_HOST)
-            }
-            else -> setHost(context, ADBLOCK_HOST)
-        }
+        DnsVpnManager.enforce(context)
     }
 
-    private fun setHost(context: Context, host: String) {
+    /** Public wrapper for DnsVpnManager (no custom remote DNS host). */
+    fun setOpportunisticPublic(context: Context) = setOpportunistic(context)
+
+    /** Public wrapper for DnsVpnManager (strict remote DNS while an external VPN runs). */
+    fun setHostPublic(context: Context, host: String): Boolean = setHost(context, host)
+
+    private fun setOpportunistic(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val appContext = context.applicationContext
         val dpm = appContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
             ?: return
         if (!dpm.isDeviceOwnerApp(appContext.packageName)) return
         try {
-            dpm.setGlobalPrivateDnsModeSpecifiedHost(
-                DumbphoneDeviceAdminReceiver.getComponentName(appContext), host
+            dpm.setGlobalPrivateDnsModeOpportunistic(
+                DumbphoneDeviceAdminReceiver.getComponentName(appContext)
             )
         } catch (_: Exception) {}
+    }
+
+    private fun setHost(context: Context, host: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val appContext = context.applicationContext
+        val dpm = appContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+            ?: return false
+        if (!dpm.isDeviceOwnerApp(appContext.packageName)) return false
+        return try {
+            val res = dpm.setGlobalPrivateDnsModeSpecifiedHost(
+                DumbphoneDeviceAdminReceiver.getComponentName(appContext), host
+            )
+            res == DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR
+        } catch (_: Exception) {
+            false
+        }
     }
 }

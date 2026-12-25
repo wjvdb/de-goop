@@ -9,7 +9,9 @@ local.properties
 build/
 app/build/
 
-# Downloaded blocklist (fetched by HostsSyncWorker / build step)
+# Rust DNS core (built by scripts/build-rust.sh)
+dumbphone-dpc/rust/**/target/
+dumbphone-dpc/app/src/main/jniLibs/
 hosts-baseline.txt
 dumbphone-dpc/app/src/main/assets/hosts.txt
 

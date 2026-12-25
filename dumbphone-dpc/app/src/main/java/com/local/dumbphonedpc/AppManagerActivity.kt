@@ -10,8 +10,11 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
@@ -28,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -58,11 +62,18 @@ class AppManagerActivity : AppCompatActivity() {
     private lateinit var serverInput: EditText
     private lateinit var searchInput: EditText
     private lateinit var statusBanner: TextView
+    private lateinit var modeBadge: TextView
+    private lateinit var titleView: TextView
     private lateinit var listContainer: LinearLayout
     private lateinit var serverTabBtn: Button
     private lateinit var fdroidTabBtn: Button
     private lateinit var lockDnsBtn: Button
     private lateinit var softLockBtn: Button
+    private lateinit var vpnStatus: TextView
+    private lateinit var vpnRestartBtn: Button
+    private lateinit var vpnToggleBtn: Button
+    private lateinit var externalVpnBtn: Button
+    private lateinit var diagLog: TextView
     private lateinit var inviteTabBtn: Button
     private lateinit var uninstallBtn: Button
     private lateinit var uninstallTimeoutBtn: Button
@@ -72,12 +83,19 @@ class AppManagerActivity : AppCompatActivity() {
     private lateinit var serverRow: LinearLayout
     private lateinit var fdroidRow: LinearLayout
 
-    private val scope = CoroutineScope(Dispatchers.Main)
+    // SupervisorJob: a failing background coroutine (catalog fetch, tick)
+    // must never cancel the scope or crash the whole process.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var activeJob: Job? = null
     private var busyPackage: String? = null
     private var busyLabel: String = ""
     private var cachedApps: List<ManagedApp> = emptyList()
     private var mode: String = "server"
+    // Hidden-by-default debug/label texts in the header. Hold the title for
+    // 3+ seconds to reveal them; hold again to hide.
+    private var detailsExpanded = false
+    private val detailsHandler = Handler(Looper.getMainLooper())
+    private val detailsToggleRunnable = Runnable { toggleDetails() }
 
     private val installResultReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -177,16 +195,34 @@ class AppManagerActivity : AppCompatActivity() {
             setBackgroundColor(themed("#FFFFFF", "#1E293B"))
         }
 
-        val title = TextView(this).apply {
+        titleView = TextView(this).apply {
             text = "de-goop"
             textSize = 20f
             setTypeface(null, Typeface.BOLD)
             setTextColor(themed("#16232E", "#F1F5F9"))
+            // Hold the title 3+ seconds to reveal the debug/label texts in
+            // the header; hold again to hide them.
+            setOnTouchListener { _, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        detailsHandler.removeCallbacks(detailsToggleRunnable)
+                        detailsHandler.postDelayed(detailsToggleRunnable, DETAILS_HOLD_MS)
+                        true
+                    }
+                    MotionEvent.ACTION_UP,
+                    MotionEvent.ACTION_CANCEL,
+                    MotionEvent.ACTION_OUTSIDE -> {
+                        detailsHandler.removeCallbacks(detailsToggleRunnable)
+                        true
+                    }
+                    else -> false
+                }
+            }
         }
 
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
         val isDo = dpm?.isDeviceOwnerApp(packageName) == true
-        val modeBadge = TextView(this).apply {
+        modeBadge = TextView(this).apply {
             text = if (isDo) {
                 "Device Owner active — silent installs enabled. Social/media apps and third-party browsers are blocked; the browser filters sites locally."
             } else {
@@ -195,6 +231,8 @@ class AppManagerActivity : AppCompatActivity() {
             textSize = 13f
             setTextColor(Color.parseColor(if (isDo) "#047857" else "#B91C1C"))
             setPadding(0, dp(4), 0, dp(10))
+            // Debug/label text: hidden until the title is held 3+ seconds.
+            visibility = android.view.View.GONE
         }
 
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -277,9 +315,10 @@ class AppManagerActivity : AppCompatActivity() {
             textSize = 13f
             setTextColor(themed("#475569", "#CBD5E1"))
             setPadding(0, dp(8), 0, 0)
+            visibility = android.view.View.GONE
         }
 
-        header.addView(title)
+        header.addView(titleView)
         header.addView(modeBadge)
         header.addView(tabRow)
         lockDnsBtn = Button(this).apply {
@@ -331,6 +370,37 @@ class AppManagerActivity : AppCompatActivity() {
         }
         header.addView(lockDnsBtn)
         header.addView(softLockBtn)
+        vpnStatus = TextView(this).apply {
+            textSize = 12f
+            setTextColor(themed("#475569", "#CBD5E1"))
+            setPadding(0, dp(4), 0, 0)
+            visibility = android.view.View.GONE
+        }
+        header.addView(vpnStatus)
+        vpnRestartBtn = Button(this).apply {
+            text = "Restart DNS VPN"
+            setOnClickListener {
+                DnsVpnManager.restart(this@AppManagerActivity)
+                statusBanner.text = "DNS VPN restart requested."
+                updateDnsUi(lockDnsBtn, softLockBtn)
+            }
+        }
+        header.addView(vpnRestartBtn)
+        vpnToggleBtn = Button(this).apply {
+            setOnClickListener { onVpnToggleClick() }
+        }
+        header.addView(vpnToggleBtn)
+        externalVpnBtn = Button(this).apply {
+            setOnClickListener { onExternalVpnClick() }
+        }
+        header.addView(externalVpnBtn)
+        diagLog = TextView(this).apply {
+            textSize = 11f
+            setTextColor(themed("#64748B", "#94A3B8"))
+            setPadding(0, dp(4), 0, 0)
+            visibility = android.view.View.GONE
+        }
+        header.addView(diagLog)
         updateDnsUi(lockDnsBtn, softLockBtn)
         uninstallBtn = Button(this).apply {
             setOnClickListener { onUninstallClick() }
@@ -351,6 +421,7 @@ class AppManagerActivity : AppCompatActivity() {
             textSize = 12f
             setTextColor(themed("#475569", "#CBD5E1"))
             setPadding(0, dp(4), 0, 0)
+            visibility = android.view.View.GONE
         }
         header.addView(uninstallBtn)
         header.addView(uninstallTimeoutBtn)
@@ -377,6 +448,20 @@ class AppManagerActivity : AppCompatActivity() {
         setContentView(root)
         ViewCompat.requestApplyInsets(root)
         updateTabUi()
+    }
+
+    private fun toggleDetails() {
+        detailsExpanded = !detailsExpanded
+        applyDetailsVisibility()
+    }
+
+    private fun applyDetailsVisibility() {
+        val v = if (detailsExpanded) android.view.View.VISIBLE else android.view.View.GONE
+        modeBadge.visibility = v
+        vpnStatus.visibility = v
+        diagLog.visibility = v
+        uninstallStatus.visibility = v
+        statusBanner.visibility = v
     }
 
     private fun switchMode(newMode: String) {
@@ -904,36 +989,135 @@ class AppManagerActivity : AppCompatActivity() {
         listContainer.addView(stopBtn)
     }
 
-    /** Refresh DNS lock/soft-lock button labels and enabled states from persisted state. */
-    private fun updateDnsUi(lockDnsBtn: Button, softLockBtn: Button) {
-        val now = System.currentTimeMillis()
-        if (PrivateDnsManager.isLocked(this)) {
-            lockDnsBtn.visibility = android.view.View.GONE
-            softLockBtn.visibility = android.view.View.GONE
+    private fun onVpnToggleClick() {
+        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+        if (dpm?.isDeviceOwnerApp(packageName) != true) {
+            Toast.makeText(this, "Device Owner required", Toast.LENGTH_SHORT).show()
             return
         }
-        lockDnsBtn.visibility = android.view.View.VISIBLE
-        softLockBtn.visibility = android.view.View.VISIBLE
-        if (!PrivateDnsManager.isSoftLocked(this)) {
-            softLockBtn.text = "Soft lock DNS"
-            softLockBtn.isEnabled = true
-            return
-        }
-        val windowEnd = PrivateDnsManager.windowEnd(this)
-        val nextAllowed = PrivateDnsManager.nextAllowed(this)
-        when {
-            now < windowEnd -> {
-                softLockBtn.text = "DNS unlocked for ${((windowEnd - now) / 60_000L) + 1} more min"
-                softLockBtn.isEnabled = false
+        if (DnsVpnManager.isVpnOff(this)) {
+            scope.launch {
+                withContext(Dispatchers.IO) { DnsVpnManager.setVpnOff(this@AppManagerActivity, false) }
+                statusBanner.text = "Built-in DNS VPN enabled."
+                updateDnsUi(lockDnsBtn, softLockBtn)
             }
-            now < nextAllowed -> {
-                softLockBtn.text = "Soft lock cooling down (${((nextAllowed - now) / 60_000L) + 1} min)"
-                softLockBtn.isEnabled = false
+            return
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Turn off built-in DNS VPN?")
+            .setMessage(
+                "The built-in VPN will stop and stay off, including after restarts. " +
+                    "Filtering will use Private DNS only (${PrivateDnsManager.FILTERED_HOST}): " +
+                    "ads, malware, porn and gambling blocked; WhatsApp and Signal allowed. " +
+                    "Social/addictive sites stay blocked in Chrome and disallowed apps stay blocked."
+            )
+            .setPositiveButton("Turn VPN off") { _, _ ->
+                scope.launch {
+                    withContext(Dispatchers.IO) { DnsVpnManager.setVpnOff(this@AppManagerActivity, true) }
+                    statusBanner.text = "Built-in VPN off — filtered Private DNS active."
+                    updateDnsUi(lockDnsBtn, softLockBtn)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** The local DNS VPN replaces the remote Private DNS lock buttons. */
+    private fun onExternalVpnClick() {
+        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+        if (dpm?.isDeviceOwnerApp(packageName) != true) {
+            Toast.makeText(this, "Device Owner required", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (DnsVpnManager.isExternalVpnMode(this)) {
+            DnsVpnManager.disableExternalVpnMode(this)
+            statusBanner.text = "Switching back to de-goop local DNS VPN…"
+            updateDnsUi(lockDnsBtn, softLockBtn)
+            return
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Allow another VPN?")
+            .setMessage(
+                "This switches Private DNS to strict blocking (${PrivateDnsManager.SOCIAL_HOST}) " +
+                    "and pauses the de-goop local VPN so you can connect another VPN within 2 minutes.\n\n" +
+                    "While active, WhatsApp and Signal are NOT excluded from filtering. " +
+                    "When the other VPN disconnects, de-goop automatically switches back."
+            )
+            .setPositiveButton("Allow other VPN") { _, _ ->
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        DnsVpnManager.enableExternalVpnMode(this@AppManagerActivity)
+                    }
+                    statusBanner.text = if (ok) {
+                        "Strict remote DNS active — connect your other VPN now (auto-reverts when it disconnects)."
+                    } else {
+                        "Could not enable strict remote DNS — kept de-goop local VPN active."
+                    }
+                    updateDnsUi(lockDnsBtn, softLockBtn)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun updateDnsUi(lockDnsBtn: Button, softLockBtn: Button) {
+        lockDnsBtn.visibility = android.view.View.GONE
+        softLockBtn.visibility = android.view.View.GONE
+        if (!::vpnStatus.isInitialized) return
+        val externalMode = DnsVpnManager.isExternalVpnMode(this)
+        val vpnOff = DnsVpnManager.isVpnOff(this)
+        if (::vpnToggleBtn.isInitialized) {
+            vpnToggleBtn.text = if (vpnOff) {
+                "Turn on DNS VPN"
+            } else {
+                "Turn off VPN (filtered DNS only)"
+            }
+        }
+        if (::externalVpnBtn.isInitialized) {
+            externalVpnBtn.visibility = if (vpnOff) android.view.View.GONE else android.view.View.VISIBLE
+            externalVpnBtn.text = if (externalMode) {
+                "Switch back to de-goop VPN"
+            } else {
+                "Allow another VPN (strict DNS)"
+            }
+        }
+        if (::vpnRestartBtn.isInitialized) {
+            vpnRestartBtn.visibility = if (vpnOff || externalMode) android.view.View.GONE else android.view.View.VISIBLE
+        }
+        val diag = DnsVpnManager.diag(this)
+            ?.split("|", limit = 2)?.getOrNull(1)?.takeIf { it.isNotBlank() }
+        val base = when {
+            vpnOff -> "DNS VPN: OFF — filtered Private DNS active (ads/malware/porn/gambling blocked, WhatsApp/Signal allowed)"
+            externalMode -> {
+                val vpnUp = DnsVpnManager.hasActiveVpnTransport(this)
+                val graceSec = ((DnsVpnManager.externalVpnGraceUntil(this) - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                val detail = if (vpnUp) {
+                    "external VPN connected"
+                } else {
+                    "waiting for external VPN (${graceSec}s left)"
+                }
+                "DNS VPN: paused ($detail) — strict remote DNS active (WhatsApp/Signal NOT excluded)"
             }
             else -> {
-                softLockBtn.text = "Unlock DNS for ${PrivateDnsManager.useMinutes(this)} min"
-                softLockBtn.isEnabled = true
+                val age = DnsVpnManager.heartbeatAgeMs(this)
+                val rules = try {
+                    if (DnsRust.available()) DnsRust.nativeBlocklistCount() else -1L
+                } catch (_: Throwable) { -1L }
+                val rulesLabel = if (rules >= 0) "$rules rules" else "native lib unavailable"
+                when {
+                    !DnsVpnManager.isRunning(this) -> "DNS VPN: not running (will reconnect)"
+                    age == null -> "DNS VPN: running ($rulesLabel), no heartbeat yet"
+                    age > 10 * 60_000L -> "DNS VPN: STALE (heartbeat ${age / 60_000} min ago, $rulesLabel) — restart to reconnect"
+                    else -> "DNS VPN: running (heartbeat ${age / 1000}s ago, $rulesLabel) — local hosts filter, Signal/WhatsApp allowed, Android Auto excluded"
+                }
             }
+        }
+        vpnStatus.text = if (diag != null) "$base\nLast: $diag" else base
+        if (::diagLog.isInitialized) {
+            diagLog.text = try {
+                val f = java.io.File(filesDir, "dns-trace.log")
+                if (f.isFile) f.readLines().takeLast(6).joinToString("\n") else ""
+            } catch (_: Exception) { "" }
         }
     }
 
@@ -1008,5 +1192,7 @@ class AppManagerActivity : AppCompatActivity() {
         private const val PREFS_NAME = "mdm_apps"
         private const val KEY_SERVER_URL = "server_url"
         private const val DEFAULT_SERVER_URL = "http://192.168.86.100:4466"
+        // Title hold duration that reveals/hides the debug/label texts.
+        const val DETAILS_HOLD_MS = 3000L
     }
 }

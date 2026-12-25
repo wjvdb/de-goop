@@ -1,8 +1,8 @@
 # de-goop
 
-Android Device Owner "dumbphone" MDM: QR provisioning, app denylist enforcement,
-a filtered WebView browser, Chrome URL blocking, and silent app installation
-from a local server. Works on Linux, macOS, and Windows.
+Turn any Android phone into a locked-down **dumbphone** (minimal phone / distraction-free phone) using an Android Device Owner (MDM) app.
+
+de-goop is for people who want to de-google and de-bloat their phone, block social media and addictive apps, and keep a simple phone for calls, messages, maps, and essentials. It uses QR provisioning, an app denylist, a local DNS/ad-blocking VPN, Chrome URL blocking, a filtered WebView browser, and silent app installation from a local server. Works on Linux, macOS, and Windows.
 
 ## Quick start (one time)
 
