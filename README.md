@@ -1,40 +1,97 @@
+<div align="center">
+
 # de-goop
 
-Turn any Android phone into a locked-down **dumbphone** (minimal phone / distraction-free phone) using an Android Device Owner (MDM) app.
+### Keep the smartphone you already own. Ditch the brain rot.
 
-de-goop is for people who want to de-google and de-bloat their phone, block social media and addictive apps, and keep a simple phone for calls, messages, maps, and essentials. It uses QR provisioning, an app denylist, a local DNS/ad-blocking VPN, Chrome URL blocking, a filtered WebView browser, and silent app installation from a local server. Works on Linux, macOS, and Windows.
+**Turn any Android phone into a real, un-bypassable dumbphone** — using Android's built-in Device Owner (MDM) mode, managed locally from your own computer.
 
-## Quick start (one time)
+No overpriced brick phone. No monthly subscription. No "Ignore limit for 15 minutes" button.
 
-Prerequisites: **Python 3** and a **JDK** (Java 17+). The setup script checks for them and
-offers to install them automatically if they are missing (Homebrew on macOS, your package
-manager on Linux, winget on Windows) — or shows manual install commands if you decline.
+[Latest Release](https://github.com/wjvdb/de-goop/releases/latest) • [Quick Start](#-quick-start) • [Full Guide](guide.md)
+
+![Platform: Android](https://img.shields.io/badge/Phone-Android_Device_Owner-3DDC84?style=flat-square&logo=android&logoColor=white)
+![Host: macOS | Linux | Windows](https://img.shields.io/badge/Host-macOS%20%7C%20Linux%20%7C%20Windows-555555?style=flat-square)
+![Release](https://img.shields.io/github/v/release/wjvdb/de-goop?style=flat-square&color=blue)
+
+</div>
+
+---
+
+## Why not just buy a dumbphone (or install an app blocker)?
+
+Buying a dedicated dumbphone usually means paying extra to lose good cameras, maps, banking, and group chats. Installing a regular screen-time app or minimalist launcher usually lasts three days—until boredom wins and you turn it off in Settings.
+
+**`de-goop` takes the middle road:** you keep the hardware and the essential tools you actually need, and strip out the distraction "goop" at the **system level**.
+
+Android ships with enterprise management (MDM) built right in—the same lock-down tools companies use on work phones. With `de-goop`, **you** are the IT admin, running a lightweight local server on your own machine. No root, no custom ROM, no cloud account, and no third party peeking at your phone.
+
+---
+
+## What you get
+
+- **Real enforcement, not willpower** — Device Owner mode locks down an app denylist so distracting apps can't just creep back on during a weak moment.
+- **Local DNS VPN + VPN-off mode *(new in v2.0)*** — Filter distractions locally at the network level, with a VPN-off mode when you need it.
+- **Filtered browsing & Chrome URL blocking** — Keep the web useful with a built-in filtered WebView browser and Chrome URL blocking, without leaving an open door for doomscrolling.
+- **Silent app installs from your own server** — Push only the apps you approve straight from your computer (HTTP server on port `4466`).
+- **100% yours & self-hosted** — Your signing key is generated locally on your computer. Signing keys, APKs, and downloaded blocklists stay out of git.
+- **Works everywhere** — Setup runs on macOS, Linux, and Windows.
+
+---
+
+## Quick Start
+
+> **Heads up:** Android only allows Device Owner setup on a freshly wiped phone, so you will need to **factory-reset** the device during setup. Back up anything you care about first! *(And yes—that friction is exactly what keeps you from undoing it at midnight.)*
+
+### Prerequisites
+
+You need **Python 3** and a **JDK (Java 17+)**. Don't have them? No worries—the setup script checks for both and offers to install them automatically (via Homebrew on macOS, your package manager on Linux, or `winget` on Windows), or prints manual commands if you prefer.
+
+### 1. Run the setup script on your computer
 
 **macOS / Linux:**
-
 ```bash
 curl -LO https://github.com/wjvdb/de-goop/releases/latest/download/setup.sh
 chmod +x setup.sh && ./setup.sh
 ```
 
 **Windows (PowerShell):**
-
 ```powershell
 iwr -useb https://github.com/wjvdb/de-goop/releases/latest/download/setup.ps1 -OutFile setup.ps1
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
-The script auto-generates your signing key, signs the app, starts the server on
-port 4466, and opens the browser with the provisioning QR code. Then factory-reset
-the phone, tap the welcome title 6 times, and scan the QR.
+The script automatically:
+1. Generates your personal signing key
+2. Signs the Android Device Owner app
+3. Starts the local provisioning server on port `4466`
+4. Opens your browser with a provisioning **QR code**
 
-Full details: [guide.md](guide.md).
+### 2. Provision your Android phone
 
-## Layout
+1. **Factory-reset** your phone.
+2. On the very first **Welcome** screen, **tap the welcome title 6 times** to unlock QR provisioning.
+3. **Scan the QR code** in your browser—and let `de-goop` take it from there.
 
-- `server.py` — provisioning & managed-APK HTTP server (port 4466)
-- `dumbphone-dpc/` — Android Device Owner app (Kotlin/Gradle)
-- `setup.sh` / `setup.ps1` — one-time setup for macOS/Linux and Windows
-- `guide.md` — full guide
+For day-to-day management, configuring blocklists, and troubleshooting, head to **[guide.md](guide.md)**.
 
-Signing keys, APKs and downloaded blocklists are intentionally not committed.
+---
+
+## Repository Layout
+
+| Path | What it does |
+| --- | --- |
+| `dumbphone-dpc/` | Android Device Owner app (Kotlin / Gradle) |
+| `server.py` | Local provisioning & managed-APK HTTP server (port `4466`) |
+| `setup.sh` / `setup.ps1` | One-time setup scripts for macOS/Linux and Windows |
+| `guide.md` | Full walkthrough and reference guide |
+
+*Signing keys, APKs, and downloaded blocklists are intentionally excluded from the repository.*
+
+---
+
+## Who is this for?
+
+- People eyeing a dumbphone who still need modern camera quality, maps, or essential apps.
+- Anyone who keeps bypassing regular app blockers and screen-time timers.
+- Tinkerers and privacy-minded folks who want **local-only control** without handing admin access on their phone to a cloud service or paying a subscription.
