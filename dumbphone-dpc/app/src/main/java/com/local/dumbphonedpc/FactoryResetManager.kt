@@ -1,7 +1,9 @@
 package com.local.dumbphonedpc
 
 import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
+import android.os.UserManager
 
 object FactoryResetManager {
     const val DEFAULT_TIMEOUT_MS: Long = 168L * 60 * 60 * 1000
@@ -20,6 +22,19 @@ object FactoryResetManager {
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun setTimeLock(context: Context, enabled: Boolean) {
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+            ?: return
+        if (!dpm.isDeviceOwnerApp(context.packageName)) return
+        val admin = ComponentName(context, DumbphoneDeviceAdminReceiver::class.java)
+        try {
+            val key = UserManager.DISALLOW_CONFIG_DATE_TIME
+            if (dpm.getUserRestrictions(admin).containsKey(key) == enabled) return
+            if (enabled) dpm.addUserRestriction(admin, key)
+            else dpm.clearUserRestriction(admin, key)
+        } catch (_: Exception) {}
+    }
 
     fun timeoutMs(context: Context): Long =
         prefs(context).getLong(KEY_TIMEOUT_MS, DEFAULT_TIMEOUT_MS)
@@ -44,11 +59,13 @@ object FactoryResetManager {
                         .putString(KEY_PHASE, PHASE_WINDOW)
                         .putLong(KEY_PHASE_END, windowEnd)
                         .apply()
+                    setTimeLock(context, enabled = false)
                 } else {
                     reset(context)
                 }
             }
             phase == PHASE_WINDOW && now >= end -> reset(context)
+            phase == PHASE_COUNTDOWN -> setTimeLock(context, enabled = true)
         }
     }
 
@@ -59,6 +76,7 @@ object FactoryResetManager {
             .putString(KEY_PHASE, PHASE_COUNTDOWN)
             .putLong(KEY_PHASE_END, System.currentTimeMillis() + timeoutMs(context))
             .apply()
+        setTimeLock(context, enabled = true)
         return true
     }
 
@@ -92,5 +110,6 @@ object FactoryResetManager {
             .putString(KEY_PHASE, PHASE_IDLE)
             .putLong(KEY_PHASE_END, 0L)
             .apply()
+        setTimeLock(context, enabled = false)
     }
 }
