@@ -75,6 +75,23 @@ The script automatically:
 
 For day-to-day management, configuring blocklists, and troubleshooting, head to **[guide.md](guide.md)**.
 
+### Skip the QR / factory reset (ADB)
+
+If USB debugging is enabled and **no Google/Samsung account is signed in** on the phone (Settings → Accounts must be empty), you can enroll with adb instead of factory-resetting:
+
+**macOS / Linux:**
+```bash
+adb install -r "$HOME/de-goop-mdm/dumbphone-dpc.apk" && adb shell dpm set-device-owner com.local.dumbphonedpc/.DumbphoneDeviceAdminReceiver
+```
+
+**Windows (PowerShell):**
+```powershell
+adb install -r "$env:USERPROFILE\de-goop-mdm\dumbphone-dpc.apk"
+if ($LASTEXITCODE -eq 0) { adb shell dpm set-device-owner com.local.dumbphonedpc/.DumbphoneDeviceAdminReceiver }
+```
+
+`$HOME/de-goop-mdm/dumbphone-dpc.apk` is the signed APK produced by the setup script. Once Device Owner is set, `DISALLOW_DEBUGGING_FEATURES` locks adb out by design.
+
 ---
 
 ## Repository Layout
