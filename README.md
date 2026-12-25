@@ -95,3 +95,10 @@ For day-to-day management, configuring blocklists, and troubleshooting, head to 
 - People eyeing a dumbphone who still need modern camera quality, maps, or essential apps.
 - Anyone who keeps bypassing regular app blockers and screen-time timers.
 - Tinkerers and privacy-minded folks who want **local-only control** without handing admin access on their phone to a cloud service or paying a subscription.
+
+---
+
+## Credits
+
+- The local DNS filtering/VPN implementation is based on and inspired by **[DNSNet](https://github.com/t895/DNSNet)** by [t895 (Charles Lombardo)](https://github.com/t895) (GPL-3.0) — a DNS-based host blocker for Android.
+- Hosts blocklist data: **[Steven Black's unified hosts](https://github.com/StevenBlack/hosts)**.
