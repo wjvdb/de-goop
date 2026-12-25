@@ -1247,6 +1247,12 @@ def _find_android_tool(name: str) -> str:
 AAPT2_BIN = _find_android_tool("aapt2")
 APKSIGNER_BIN = _find_android_tool("apksigner")
 
+
+def _tool_command(binary: str, args: list[str]) -> list[str]:
+    if os.name == "nt" and binary.lower().endswith((".bat", ".cmd")):
+        return ["cmd.exe", "/c", binary] + args
+    return [binary] + args
+
 PORT = int(os.environ.get("MDM_PORT", "4466"))
 ADMIN_COMPONENT = "com.local.dumbphonedpc/com.local.dumbphonedpc.DumbphoneDeviceAdminReceiver"
 
@@ -1409,7 +1415,7 @@ def parse_apk_badging(apk_path: Path) -> dict[str, str | int]:
     }
     try:
         out = subprocess.check_output(
-            [AAPT2_BIN, "dump", "badging", str(apk_path)],
+            _tool_command(AAPT2_BIN, ["dump", "badging", str(apk_path)]),
             stderr=subprocess.STDOUT,
             text=True,
             timeout=10,
@@ -1571,7 +1577,7 @@ def get_apk_metadata() -> dict[str, str | int | bool]:
     cert_b64 = ""
     try:
         out = subprocess.check_output(
-            [APKSIGNER_BIN, "verify", "--print-certs", str(APK_PATH)],
+            _tool_command(APKSIGNER_BIN, ["verify", "--print-certs", str(APK_PATH)]),
             stderr=subprocess.STDOUT,
             text=True,
             timeout=10,

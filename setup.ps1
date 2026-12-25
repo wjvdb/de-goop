@@ -156,6 +156,8 @@ $env:DEGOOP_HOME = $DeGoopHome
 $env:ANDROID_HOME = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "$DeGoopHome\android-sdk" }
 Start-Process -FilePath $Py -ArgumentList "$DeGoopHome\server.py" `
     -WorkingDirectory $DeGoopHome `
+    -RedirectStandardOutput "$DeGoopHome\server.log" `
+    -RedirectStandardError "$DeGoopHome\server.err.log" `
     -WindowStyle Hidden |
     ForEach-Object { Set-Content "$DeGoopHome\server.pid" $_.Id }
 Start-Sleep -Seconds 3
