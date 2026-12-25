@@ -107,20 +107,30 @@ if (-not (Test-Path "$BT\apksigner.bat")) {
 # --- Signing key (auto-generated on first run) ---
 $Keystore = "$DeGoopHome\degoop-release.jks"
 $Props = "$DeGoopHome\keystore.properties"
-if (-not (Test-Path $Keystore)) {
+if (-not (Test-Path $Keystore) -or -not (Test-Path $Props)) {
     Log "Generating new signing key..."
-    $pass = & $Py -c "import secrets; print(secrets.token_urlsafe(24))"
-    $pass = $pass.Trim()
-    & keytool -genkeypair -keystore $Keystore -alias degoop-key `
-        -keyalg RSA -keysize 4096 -validity 10000 `
-        -storepass $pass -keypass $pass `
-        -dname "CN=de-goop Local MDM, OU=Personal, O=de-goop" | Out-Null
-    Set-Content $Props "storepass=$pass`nkeypass=$pass"
+    $pass = (& $Py -c "import secrets; print(secrets.token_urlsafe(24))").Trim()
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & keytool -genkeypair -keystore $Keystore -alias degoop-key `
+            -keyalg RSA -keysize 4096 -validity 10000 `
+            -storepass $pass -keypass $pass `
+            -dname "CN=de-goop Local MDM, OU=Personal, O=de-goop" 2>&1 | Out-Null
+        $keytoolCode = $LASTEXITCODE
+        if ($keytoolCode -ne 0) { Fail "keytool failed with exit code $keytoolCode" }
+        & keytool -list -keystore $Keystore -storepass $pass 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { Fail "Generated keystore could not be opened with its password; delete $Keystore and $Props and re-run." }
+    } finally { $ErrorActionPreference = $prev }
+    Set-Content -Encoding ASCII $Props "storepass=$pass`nkeypass=$pass"
     Log "Key created: $Keystore (keep it safe - it signs all future updates)"
 }
-$props = Get-Content $Props | ForEach-Object { $_ -split '=', 2 } | ForEach-Object { @{ $_[0] = $_[1] } }
-$storepass = ($props | Where-Object { $_.storepass }).storepass
-$keypass = ($props | Where-Object { $_.keypass }).keypass
+$propLines = Get-Content $Props
+$storepass = ($propLines | Where-Object { $_ -like 'storepass=*' } | Select-Object -First 1).Substring('storepass='.Length).Trim()
+$keypass = ($propLines | Where-Object { $_ -like 'keypass=*' } | Select-Object -First 1).Substring('keypass='.Length).Trim()
+if ([string]::IsNullOrEmpty($storepass) -or [string]::IsNullOrEmpty($keypass)) {
+    Fail "Could not read signing password from $Props; delete $Keystore and $Props and re-run."
+}
 
 # --- Download prebuilt unsigned app + server if missing ---
 $BaseUrl = "https://github.com/wjvdb/de-goop/releases/latest/download"
