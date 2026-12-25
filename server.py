@@ -1451,7 +1451,7 @@ def build_managed_apk_entries(base_url: str) -> list[dict[str, object]]:
             "de-goop DPC",
             APK_PATH,
             "/dumbphone-dpc.apk",
-            "Device Owner policy enforcer, local DNS VPN, and MDM Apps manager (not a browser)",
+            "Device Owner policy enforcer, local DNS VPN, and MDM Apps manager",
         ),
     ]
     if EXTRA_APKS_DIR.is_dir():
@@ -2070,7 +2070,7 @@ def render_index_html(
             <li><strong>Factory reset</strong> the Android phone so it starts at the initial <strong>Welcome / Start</strong> setup screen.</li>
             <li>Tap any blank area around the Welcome title <strong>6 times in rapid succession</strong> until the Android QR setup camera opens.</li>
             <li>Connect to your local Wi-Fi (<code>{html.escape(selected_host)}</code> subnet) when prompted — or embed Wi-Fi credentials in the QR on the left.</li>
-            <li>Scan the QR code on the left. Android downloads <code>dumbphone-dpc.apk</code> from port <code>{PORT}</code>, activates Device Owner MDM, and starts de-goop with the <strong>local DNS VPN</strong> and <strong>MDM Apps</strong> manager. de-goop is not a browser.</li>
+            <li>Scan the QR code on the left. Android downloads <code>dumbphone-dpc.apk</code> from port <code>{PORT}</code>, activates Device Owner MDM, and starts de-goop with the <strong>local DNS VPN</strong> and <strong>MDM Apps</strong> manager.</li>
           </ol>
         </div>
 

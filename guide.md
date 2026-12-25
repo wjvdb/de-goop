@@ -49,7 +49,7 @@ Keep this computer on and connected to the same Wi-Fi as the phone while enrolli
 3. Connect to Wi-Fi, then **scan the QR code** shown in your browser.
 4. The phone downloads de-goop, becomes Device Owner, and locks down.
 
-After enrollment, open **de-goop** on the phone. It is a Device Owner policy app and MDM apps manager — **not a browser**:
+After enrollment, open **de-goop** on the phone — your Device Owner policy app and MDM apps manager:
 
 - **Server / F-Droid / Invite** tabs: install approved APKs from your local server, browse F-Droid, or host the provisioning page for a friend.
 - **DNS VPN toggle**: on by default, routing DNS through a local VPN with the Steven Black hosts blocklist (ads, malware, porn, gambling); WhatsApp/Signal and Android Auto are allowed. **Turn off VPN (filtered DNS only)** switches to strict Control D filtered Private DNS without an always-on VPN.
