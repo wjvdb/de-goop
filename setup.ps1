@@ -1,4 +1,4 @@
-# de-goop one-time setup — Windows (PowerShell)
+﻿# de-goop one-time setup - Windows (PowerShell)
 # Generates a signing key, signs the app, starts the server, opens the browser.
 $ErrorActionPreference = "Stop"
 
@@ -18,7 +18,10 @@ function Get-PythonCommand {
 
 function Get-JavaMajor {
     if (-not (Get-Command java -ErrorAction SilentlyContinue)) { return $null }
-    $line = (& java -version 2>&1 | Select-Object -First 1)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $line = (& java -version 2>&1 | Select-Object -First 1) }
+    finally { $ErrorActionPreference = $prev }
     if ($line -match 'version "([^"]+)"') {
         $ver = $matches[1]
         if ($ver -match '^1\.(\d+)') { return [int]$matches[1] }
@@ -92,7 +95,7 @@ if ($env:ANDROID_HOME -and (Test-Path "$env:ANDROID_HOME\build-tools")) {
 if (-not (Test-Path "$BT\apksigner.bat")) {
     Log "Downloading Android build-tools 34.0.0 (Windows)..."
     $zip = "$env:TEMP\degoop-build-tools.zip"
-    Invoke-WebRequest "https://dl.google.com/android/repository/build-tools_r34-windows.zip" -OutFile $zip
+    Invoke-WebRequest -UseBasicParsing "https://dl.google.com/android/repository/build-tools_r34-windows.zip" -OutFile $zip
     $extract = "$env:TEMP\degoop-bt"
     if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
     Expand-Archive $zip -DestinationPath $extract
@@ -104,28 +107,38 @@ if (-not (Test-Path "$BT\apksigner.bat")) {
 # --- Signing key (auto-generated on first run) ---
 $Keystore = "$DeGoopHome\degoop-release.jks"
 $Props = "$DeGoopHome\keystore.properties"
-if (-not (Test-Path $Keystore)) {
+if (-not (Test-Path $Keystore) -or -not (Test-Path $Props)) {
     Log "Generating new signing key..."
-    $pass = & $Py -c "import secrets; print(secrets.token_urlsafe(24))"
-    $pass = $pass.Trim()
-    & keytool -genkeypair -keystore $Keystore -alias degoop-key `
-        -keyalg RSA -keysize 4096 -validity 10000 `
-        -storepass $pass -keypass $pass `
-        -dname "CN=de-goop Local MDM, OU=Personal, O=de-goop" | Out-Null
-    Set-Content $Props "storepass=$pass`nkeypass=$pass"
-    Log "Key created: $Keystore (keep it safe — it signs all future updates)"
+    $pass = (& $Py -c "import secrets; print(secrets.token_urlsafe(24))").Trim()
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & keytool -genkeypair -keystore $Keystore -alias degoop-key `
+            -keyalg RSA -keysize 4096 -validity 10000 `
+            -storepass $pass -keypass $pass `
+            -dname "CN=de-goop Local MDM, OU=Personal, O=de-goop" 2>&1 | Out-Null
+        $keytoolCode = $LASTEXITCODE
+        if ($keytoolCode -ne 0) { Fail "keytool failed with exit code $keytoolCode" }
+        & keytool -list -keystore $Keystore -storepass $pass 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { Fail "Generated keystore could not be opened with its password; delete $Keystore and $Props and re-run." }
+    } finally { $ErrorActionPreference = $prev }
+    Set-Content -Encoding ASCII $Props "storepass=$pass`nkeypass=$pass"
+    Log "Key created: $Keystore (keep it safe - it signs all future updates)"
 }
-$props = Get-Content $Props | ForEach-Object { $_ -split '=', 2 } | ForEach-Object { @{ $_[0] = $_[1] } }
-$storepass = ($props | Where-Object { $_.storepass }).storepass
-$keypass = ($props | Where-Object { $_.keypass }).keypass
+$propLines = Get-Content $Props
+$storepass = ($propLines | Where-Object { $_ -like 'storepass=*' } | Select-Object -First 1).Substring('storepass='.Length).Trim()
+$keypass = ($propLines | Where-Object { $_ -like 'keypass=*' } | Select-Object -First 1).Substring('keypass='.Length).Trim()
+if ([string]::IsNullOrEmpty($storepass) -or [string]::IsNullOrEmpty($keypass)) {
+    Fail "Could not read signing password from $Props; delete $Keystore and $Props and re-run."
+}
 
 # --- Download prebuilt unsigned app + server if missing ---
 $BaseUrl = "https://github.com/wjvdb/de-goop/releases/latest/download"
 if (-not (Test-Path "$DeGoopHome\dumbphone-dpc-unsigned.apk")) {
-    Invoke-WebRequest "$BaseUrl/dumbphone-dpc-unsigned.apk" -OutFile "$DeGoopHome\dumbphone-dpc-unsigned.apk"
+    Invoke-WebRequest -UseBasicParsing "$BaseUrl/dumbphone-dpc-unsigned.apk" -OutFile "$DeGoopHome\dumbphone-dpc-unsigned.apk"
 }
 if (-not (Test-Path "$DeGoopHome\server.py")) {
-    Invoke-WebRequest "$BaseUrl/server.py" -OutFile "$DeGoopHome\server.py"
+    Invoke-WebRequest -UseBasicParsing "$BaseUrl/server.py" -OutFile "$DeGoopHome\server.py"
 }
 
 # --- Sign ---
@@ -141,8 +154,10 @@ $Port = if ($env:MDM_PORT) { $env:MDM_PORT } else { "4466" }
 Log "Starting server on port $Port..."
 $env:DEGOOP_HOME = $DeGoopHome
 $env:ANDROID_HOME = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "$DeGoopHome\android-sdk" }
-Start-Process -FilePath $Py -ArgumentList $DeGoopHome\server.py `
+Start-Process -FilePath $Py -ArgumentList "$DeGoopHome\server.py" `
     -WorkingDirectory $DeGoopHome `
+    -RedirectStandardOutput "$DeGoopHome\server.log" `
+    -RedirectStandardError "$DeGoopHome\server.err.log" `
     -WindowStyle Hidden |
     ForEach-Object { Set-Content "$DeGoopHome\server.pid" $_.Id }
 Start-Sleep -Seconds 3

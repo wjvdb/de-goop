@@ -42,6 +42,10 @@ object ChromePolicyManager {
             putString("DefaultNotificationsSetting", "2")
             putBoolean("ForceGoogleSafeSearch", true)
             putString("ForceYouTubeRestrict", "2")
+            // Disable Chrome's built-in DoH and async DNS client so queries go
+            // through the Android resolver into the local DNS VPN filter.
+            putString("DnsOverHttpsMode", "off")
+            putBoolean("BuiltInDnsClientEnabled", false)
         }
         try {
             dpm.setApplicationRestrictions(admin, CHROME_PACKAGE, restrictions)

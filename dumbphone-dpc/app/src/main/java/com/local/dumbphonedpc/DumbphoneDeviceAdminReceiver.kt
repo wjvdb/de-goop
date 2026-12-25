@@ -14,6 +14,17 @@ import kotlinx.coroutines.launch
 class DumbphoneDeviceAdminReceiver : DeviceAdminReceiver() {
 
     override fun onProfileProvisioningComplete(context: Context, intent: Intent) {
+        provision(context)
+    }
+
+    override fun onEnabled(context: Context, intent: Intent) {
+        // Also provision here: `adb shell dpm set-device-owner` (and a plain
+        // install + admin activation) reaches onEnabled, not
+        // onProfileProvisioningComplete. Both paths must converge.
+        provision(context)
+    }
+
+    private fun provision(context: Context) {
         val pendingResult = goAsync()
         val appContext = context.applicationContext
         applySyncPolicies(appContext)
@@ -25,8 +36,6 @@ class DumbphoneDeviceAdminReceiver : DeviceAdminReceiver() {
             }
         }
     }
-
-    override fun onEnabled(context: Context, intent: Intent) {}
 
     companion object {
         fun getComponentName(context: Context): ComponentName {
@@ -52,6 +61,7 @@ class DumbphoneDeviceAdminReceiver : DeviceAdminReceiver() {
 
             // Ensure periodic blocklist and Private DNS failover workers are scheduled
             HostsSyncWorker.schedule(context)
+            HostsSyncWorker.syncNow(context)
             DnsFailoverWorker.schedule(context)
         }
 
@@ -68,8 +78,8 @@ class DumbphoneDeviceAdminReceiver : DeviceAdminReceiver() {
                 UserManager.DISALLOW_SAFE_BOOT,
                 UserManager.DISALLOW_FACTORY_RESET,
                 UserManager.DISALLOW_ADD_USER,
-                UserManager.DISALLOW_DEBUGGING_FEATURES,
-                UserManager.DISALLOW_CONFIG_PRIVATE_DNS
+                UserManager.DISALLOW_CONFIG_PRIVATE_DNS,
+                UserManager.DISALLOW_DEBUGGING_FEATURES
             )
             for (res in restrictions) {
                 try {
