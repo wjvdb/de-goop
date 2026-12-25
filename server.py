@@ -1232,13 +1232,15 @@ def _find_android_tool(name: str) -> str:
     explicit = os.environ.get(name.upper() + "_BIN")
     if explicit:
         return explicit
+    exts = ("", ".exe", ".bat", ".cmd") if os.name == "nt" else ("",)
     if _ANDROID_HOME:
         build_tools = Path(_ANDROID_HOME) / "build-tools"
         if build_tools.is_dir():
             for version in sorted(build_tools.iterdir(), reverse=True):
-                candidate = version / name
-                if candidate.exists():
-                    return str(candidate)
+                for ext in exts:
+                    candidate = version / (name + ext)
+                    if candidate.is_file():
+                        return str(candidate)
     return shutil.which(name) or name
 
 
