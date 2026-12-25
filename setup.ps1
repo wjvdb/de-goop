@@ -18,7 +18,10 @@ function Get-PythonCommand {
 
 function Get-JavaMajor {
     if (-not (Get-Command java -ErrorAction SilentlyContinue)) { return $null }
-    $line = (& java -version 2>&1 | Select-Object -First 1)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $line = (& java -version 2>&1 | Select-Object -First 1) }
+    finally { $ErrorActionPreference = $prev }
     if ($line -match 'version "([^"]+)"') {
         $ver = $matches[1]
         if ($ver -match '^1\.(\d+)') { return [int]$matches[1] }
