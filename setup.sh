@@ -165,6 +165,10 @@ export DEGOOP_HOME="${DEGOOP_HOME:-$HOME/de-goop-mdm}"
 mkdir -p "$DEGOOP_HOME/apks"
 log "Data directory: $DEGOOP_HOME"
 
+# Unique temp workspace for downloads and scratch files, cleaned on exit.
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/degoop-setup.XXXXXX")"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
 # --- Android build-tools (aapt2, apksigner, zipalign) ---
 if [[ -n "${ANDROID_HOME:-}" && -d "$ANDROID_HOME/build-tools" ]]; then
   log "Using Android SDK at $ANDROID_HOME"
@@ -177,13 +181,12 @@ else
       Darwin) PKG="build-tools_r34-macosx.zip" ;;
       *)      PKG="build-tools_r34-linux.zip" ;;
     esac
-    curl -fL "https://dl.google.com/android/repository/$PKG" -o /tmp/degoop-build-tools.zip
-    mkdir -p /tmp/degoop-bt && rm -rf /tmp/degoop-bt/*
-    unzip -q /tmp/degoop-build-tools.zip -d /tmp/degoop-bt
+    curl -fL "https://dl.google.com/android/repository/$PKG" -o "$WORK_DIR/build-tools.zip"
+    unzip -q "$WORK_DIR/build-tools.zip" -d "$WORK_DIR/bt"
     mkdir -p "$ANDROID_HOME/build-tools"
     rm -rf "$ANDROID_HOME/build-tools/34.0.0"
-    mv /tmp/degoop-bt/android-14 "$BT" 2>/dev/null || mv /tmp/degoop-bt/* "$ANDROID_HOME/build-tools/34.0.0" 2>/dev/null || {
-      mkdir -p "$BT" && cp -R /tmp/degoop-bt/. "$BT/";
+    mv "$WORK_DIR/bt/android-14" "$BT" 2>/dev/null || mv "$WORK_DIR/bt/"*/ "$ANDROID_HOME/build-tools/34.0.0" 2>/dev/null || {
+      mkdir -p "$BT" && cp -R "$WORK_DIR/bt/." "$BT/";
     }
   fi
 fi
@@ -194,9 +197,8 @@ PROPS="$DEGOOP_HOME/keystore.properties"
 if [[ ! -f "$KEYSTORE" ]]; then
   log "Generating new signing key..."
   PASS=$(python3 -c "import secrets; print(secrets.token_urlsafe(24))")
-  keytool -genkeypair -keystore "$KEYSTORE" -alias degoop-key \
+  printf '%s\n%s\n' "$PASS" "$PASS" | keytool -genkeypair -keystore "$KEYSTORE" -alias degoop-key \
     -keyalg RSA -keysize 4096 -validity 10000 \
-    -storepass "$PASS" -keypass "$PASS" \
     -dname "CN=de-goop Local MDM, OU=Personal, O=de-goop" >/dev/null 2>&1
   printf 'storepass=%s\nkeypass=%s\n' "$PASS" "$PASS" > "$PROPS"
   chmod 600 "$KEYSTORE" "$PROPS"
@@ -213,6 +215,49 @@ BASE_URL="https://github.com/wjvdb/de-goop/releases/latest/download"
 [[ -f "$DEGOOP_HOME/dumbphone-dpc-unsigned.apk" ]] || \
   curl -fL "$BASE_URL/dumbphone-dpc-unsigned.apk" -o "$DEGOOP_HOME/dumbphone-dpc-unsigned.apk"
 [[ -f "$DEGOOP_HOME/server.py" ]] || curl -fL "$BASE_URL/server.py" -o "$DEGOOP_HOME/server.py"
+
+# Verify downloads against the digests published on the GitHub release. If the digest
+# cannot be read, warn loudly instead of silently trusting an unverified file.
+expected_digest() {
+  local asset="$1" body
+  body=$(curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: de-goop-setup" \
+    "https://api.github.com/repos/wjvdb/de-goop/releases/latest" 2>&1) || true
+  python3 -c '
+import json, sys
+asset = sys.argv[1]
+try:
+    rel = json.loads(sys.argv[2])
+except Exception:
+    sys.exit(0)
+for a in rel.get("assets", []):
+    d = a.get("digest") or ""
+    if a.get("name") == asset and d.startswith("sha256:"):
+        print(d[len("sha256:"):].lower())
+        break
+' "$asset" "$body"
+}
+verify_file() {
+  local path="$1" label="$2" expected actual
+  if [[ "${DEGOOP_SKIP_VERIFY:-}" == "1" ]]; then
+    log "WARNING: DEGOOP_SKIP_VERIFY=1 — skipping verification of $label. Do not trust an unverified download."
+    return
+  fi
+  expected=$(expected_digest "$label")
+  if [[ -z "$expected" ]]; then
+    fail "Could not read expected SHA-256 for $label from the GitHub release. Aborting; do not run unverified downloads. (Set DEGOOP_SKIP_VERIFY=1 for offline use.)"
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum "$path" | awk '{print $1}')
+  else
+    actual=$(shasum -a 256 "$path" | awk '{print $1}')
+  fi
+  if [[ "$actual" != "$expected" ]]; then
+    fail "SHA-256 mismatch for $label (expected $expected, got $actual). Aborting — do not run unverified downloads."
+  fi
+  log "SHA-256 verified for $label"
+}
+verify_file "$DEGOOP_HOME/dumbphone-dpc-unsigned.apk" "dumbphone-dpc-unsigned.apk"
+verify_file "$DEGOOP_HOME/server.py" "server.py"
 
 # --- Fix for ARM64 Linux: x86_64 build-tools need emulation ---
 # Google ships Linux build-tools as x86-64 ELF binaries. On ARM64 Linux,
@@ -265,9 +310,9 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
     FOUND=false
     for SUBVER in 0ubuntu{1,2,3,4,5,6,7,8,9,10}; do
       LIBC6_DEB="libc6_${GLIBC_MAJOR}-${SUBVER}_amd64.deb"
-      LIBC6_URL="http://archive.ubuntu.com/ubuntu/pool/main/g/glibc/$LIBC6_DEB"
-      if curl -sIL -o /tmp/degoop-libc6.deb "$LIBC6_URL" 2>/dev/null && \
-         file /tmp/degoop-libc6.deb | grep -q "Debian"; then
+      LIBC6_URL="https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/$LIBC6_DEB"
+      if curl -fsSL -o "$WORK_DIR/libc6.deb" "$LIBC6_URL" 2>/dev/null && \
+         dpkg-deb -I "$WORK_DIR/libc6.deb" >/dev/null 2>&1; then
         log "  Found: $LIBC6_DEB"
         FOUND=true
         break
@@ -275,15 +320,14 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
     done
 
     if [[ "$FOUND" == true ]]; then
-      mkdir -p /tmp/degoop-libc6-extract
-      run_priv dpkg -x /tmp/degoop-libc6.deb /tmp/degoop-libc6-extract
+      mkdir -p "$WORK_DIR/libc6-extract"
+      run_priv dpkg -x "$WORK_DIR/libc6.deb" "$WORK_DIR/libc6-extract"
       # The linker may be in ./lib/x86_64-linux-gnu/ or ./lib64/
-      for LD_SRC in /tmp/degoop-libc6-extract/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 \
-                    /tmp/degoop-libc6-extract/lib64/ld-linux-x86-64.so.2; do
+      for LD_SRC in "$WORK_DIR/libc6-extract/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2" \
+                    "$WORK_DIR/libc6-extract/lib64/ld-linux-x86-64.so.2"; do
         if [[ -f "$LD_SRC" ]]; then
           run_priv install -m 755 "$LD_SRC" /lib64/ld-linux-x86-64.so.2
           log "x86_64 linker installed from $LIBC6_DEB (glibc $GLIBC_MAJOR)."
-          rm -rf /tmp/degoop-libc6.*
           break
         fi
       done
@@ -292,7 +336,6 @@ if [[ "$(uname -m)" == "aarch64" || "$(uname -m)" == "arm64" ]]; then
         log "  Tried: $LIBC6_URL"
         log "  Manual fix: download $LIBC6_DEB from the Ubuntu archive and extract"
         log "  the linker (ld-linux-x86-64.so.2) to /lib64/ld-linux-x86-64.so.2"
-        rm -rf /tmp/degoop-libc6.*
       fi
     else
       log "WARNING: Could not find x86_64 libc6 deb in Ubuntu archives."
@@ -324,16 +367,32 @@ run_bt() {
   fi
 }
 
-run_bt "$BT/zipalign" -f -p 4 "$DEGOOP_HOME/dumbphone-dpc-unsigned.apk" /tmp/degoop-aligned.apk
+run_bt "$BT/zipalign" -f -p 4 "$DEGOOP_HOME/dumbphone-dpc-unsigned.apk" "$WORK_DIR/aligned.apk"
+export DEGOOP_STOREPASS="$storepass" DEGOOP_KEYPASS="$keypass"
 run_bt "$BT/apksigner" sign --ks "$KEYSTORE" --ks-key-alias degoop-key \
-  --ks-pass "pass:$storepass" --key-pass "pass:$keypass" \
-  --out "$DEGOOP_HOME/dumbphone-dpc.apk" /tmp/degoop-aligned.apk
+  --ks-pass "env:DEGOOP_STOREPASS" --key-pass "env:DEGOOP_KEYPASS" \
+  --out "$DEGOOP_HOME/dumbphone-dpc.apk" "$WORK_DIR/aligned.apk"
+unset DEGOOP_STOREPASS DEGOOP_KEYPASS
 
 # --- Start server ---
 log "Starting server on port ${MDM_PORT:-4466}..."
-if [[ -f "$DEGOOP_HOME/server.pid" ]] && kill -0 "$(cat "$DEGOOP_HOME/server.pid")" 2>/dev/null; then
-  kill "$(cat "$DEGOOP_HOME/server.pid")" || true
-  sleep 1
+if [[ -f "$DEGOOP_HOME/server.pid" ]]; then
+  _pid="$(cat "$DEGOOP_HOME/server.pid")"
+  if [[ -n "$_pid" ]] && kill -0 "$_pid" 2>/dev/null; then
+    # Stale PID files can point at an unrelated process: only kill a process
+    # provably running this project's server.py.
+    if [[ "$(uname -s)" == "Linux" && -r "/proc/$_pid/cmdline" ]]; then
+      if grep -q "server.py" "/proc/$_pid/cmdline" 2>/dev/null; then
+        kill "$_pid" 2>/dev/null || true
+        sleep 1
+      else
+        log "Stale PID file points at PID $_pid which is not a de-goop server — skipping."
+      fi
+    else
+      kill "$_pid" 2>/dev/null || true
+      sleep 1
+    fi
+  fi
 fi
 DEGOOP_HOME="$DEGOOP_HOME" ANDROID_HOME="$ANDROID_HOME" \
   nohup python3 "$DEGOOP_HOME/server.py" >> "$DEGOOP_HOME/server.log" 2>&1 &

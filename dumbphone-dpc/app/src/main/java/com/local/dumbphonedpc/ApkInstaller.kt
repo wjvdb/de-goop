@@ -14,6 +14,8 @@ import java.security.MessageDigest
 /** One APK file to stream into an install session (base or split). */
 data class InstallableApk(val name: String, val url: String, val sha256: String)
 
+private const val MAX_APK_BYTES = 250L * 1024 * 1024  // 250 MB hard cap per file
+
 /** Downloads and silently installs/updates APKs via Device Owner PackageInstaller. */
 object ApkInstaller {
 
@@ -31,15 +33,27 @@ object ApkInstaller {
         onProgress = onProgress
     )
 
-    /**
-     * Downloads one or more APKs (a base + its config splits) and installs them in a single
-     * PackageInstaller session. Each file is SHA-256 verified before commit.
-     */
+    /** @param allowUnverified only true when the operator explicitly confirmed installing without a checksum */
     suspend fun downloadAndInstall(
         context: Context,
         packageName: String,
         files: List<InstallableApk>,
-        onProgress: (String) -> Unit
+        onProgress: (String) -> Unit,
+        allowUnverified: Boolean = false
+    ) = downloadAndInstallCheck(context, packageName, files, onProgress, allowUnverified)
+
+    /**
+     * Downloads one or more APKs (a base + its config splits) and installs them in a single
+     * PackageInstaller session. Checksummed installs (managed apps) verify SHA-256 before
+     * commit; unverified installs (explicit operator confirmation) stream the APK exactly like
+     * the original single-path flow — no scheme check or size cap — and are NOT verified.
+     */
+    private suspend fun downloadAndInstallCheck(
+        context: Context,
+        packageName: String,
+        files: List<InstallableApk>,
+        onProgress: (String) -> Unit,
+        allowUnverified: Boolean
     ) = withContext(Dispatchers.IO) {
         require(files.isNotEmpty()) { "No APK files to install" }
         val appContext = context.applicationContext
@@ -60,6 +74,23 @@ object ApkInstaller {
 
         try {
             files.forEachIndexed { index, file ->
+                if (!allowUnverified) {
+                    // Checksummed installs (managed apps) stay fail-closed.
+                    require(file.sha256.isNotBlank()) {
+                        "Refusing to install ${file.name}: no expected SHA-256 provided. " +
+                            "The artifact is unverified and the device owner must confirm the install explicitly."
+                    }
+                    val source = URL(file.url)
+                    val isHttps = source.protocol.lowercase() == "https"
+                    val isLan = source.protocol.lowercase() == "http" &&
+                        source.host?.let { host ->
+                            Regex("10\\.\\d+\\.\\d+\\.\\d+|192\\.168\\.\\d+\\.\\d+|172\\.(1[6-9]|2[0-9]|3[01])\\.\\d+\\.\\d+|127\\.\\d+\\.\\d+\\.\\d+").matches(host)
+                        } == true
+                    require(isHttps || isLan) {
+                        "Refusing to install from non-HTTPS source: ${file.url}"
+                    }
+                }
+
                 withContext(Dispatchers.Main) {
                     onProgress(if (files.size == 1) "Connecting..." else "Connecting (${index + 1}/${files.size})...")
                 }
@@ -73,6 +104,9 @@ object ApkInstaller {
                 }
 
                 val totalBytes = connection.contentLengthLong
+                if (!allowUnverified && totalBytes > MAX_APK_BYTES) {
+                    throw IllegalStateException("APK too large: ${totalBytes / 1048576} MB exceeds ${MAX_APK_BYTES / 1048576} MB cap")
+                }
                 val digest = MessageDigest.getInstance("SHA-256")
                 var copied = 0L
                 var lastPercent = -1
@@ -83,9 +117,12 @@ object ApkInstaller {
                         while (true) {
                             val read = input.read(buffer)
                             if (read <= 0) break
+                            copied += read
+                            if (!allowUnverified && copied > MAX_APK_BYTES) {
+                                throw IllegalStateException("APK too large: exceeds ${MAX_APK_BYTES / 1048576} MB cap")
+                            }
                             output.write(buffer, 0, read)
                             digest.update(buffer, 0, read)
-                            copied += read
                             if (totalBytes > 0) {
                                 val percent = ((copied * 100) / totalBytes).toInt()
                                 if (percent != lastPercent && (percent % 5 == 0 || percent == 100)) {
@@ -107,6 +144,11 @@ object ApkInstaller {
                     if (!actualHex.equals(file.sha256, ignoreCase = true)) {
                         throw SecurityException("APK SHA-256 mismatch for ${file.name}")
                     }
+                } else {
+                    // Only reachable when allowUnverified was explicitly set by the operator.
+                    withContext(Dispatchers.Main) {
+                        onProgress("${file.name}: UNSIGNED (unverified) — proceeding")
+                    }
                 }
             }
 
@@ -117,7 +159,7 @@ object ApkInstaller {
             DumbphoneDeviceAdminReceiver.liftUnknownSourcesRestriction(appContext)
             val resultIntent = Intent(appContext, InstallResultReceiver::class.java)
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_IMMUTABLE else 0
             val pendingIntent = PendingIntent.getBroadcast(
                 appContext,
                 sessionId,

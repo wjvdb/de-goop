@@ -21,6 +21,7 @@ import json
 import os
 import re
 import shutil
+import time
 import socket
 import subprocess
 import threading
@@ -57,7 +58,7 @@ from pathlib import Path
 #   Software.
 # 
 
-import array, base64, collections, itertools, re, sys
+import collections, itertools
 from collections.abc import Sequence
 from typing import cast
 
@@ -1253,17 +1254,60 @@ def _tool_command(binary: str, args: list[str]) -> list[str]:
         return ["cmd.exe", "/c", binary] + args
     return [binary] + args
 
-PORT = int(os.environ.get("MDM_PORT", "4466"))
+def _read_port() -> int:
+    raw = os.environ.get("MDM_PORT", "4466").strip()
+    try:
+        port = int(raw)
+    except ValueError:
+        raise SystemExit(f"Invalid MDM_PORT '{raw}': must be an integer 1-65535")
+    if not 1 <= port <= 65535:
+        raise SystemExit(f"Invalid MDM_PORT '{raw}': must be between 1 and 65535")
+    return port
+
+PORT = _read_port()
 ADMIN_COMPONENT = "com.local.dumbphonedpc/com.local.dumbphonedpc.DumbphoneDeviceAdminReceiver"
 
 EVENTS_LOCK = threading.Lock()
 RECENT_EVENTS: deque[dict[str, str]] = deque(maxlen=20)
 
 
+def _mask_ip(ip: str) -> str:
+    """Mask the last octet/group of a client IP and expose only prefix info in the events feed."""
+    parts = ip.split(".")
+    if len(parts) == 4:
+        return f"{parts[0]}.{parts[1]}.{parts[2]}.x"
+    segs = ip.split(":")
+    if len(segs) >= 2:
+        return ":".join(segs[:2]) + "::x"
+    return "x"
+
+
 def record_event(kind: str, client_ip: str, detail: str) -> None:
     ts = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
     with EVENTS_LOCK:
-        RECENT_EVENTS.appendleft({"time": ts, "kind": kind, "ip": client_ip, "detail": detail})
+        RECENT_EVENTS.appendleft({"time": ts, "kind": kind, "ip": _mask_ip(client_ip), "detail": detail})
+
+
+_RESULT_CACHE: dict[str, tuple[float, object]] = {}
+_CACHE_TTL = 5.0
+
+
+def cached_candidate_ips() -> list[str]:
+    """detect_candidate_ips() starts a subprocess per call; cache briefly."""
+    ts_ips, ips = _RESULT_CACHE.get("ips", (0.0, None))
+    if ips is None or time.time() - ts_ips > _CACHE_TTL:
+        ips = detect_candidate_ips()
+        _RESULT_CACHE["ips"] = (time.time(), ips)
+    return ips  # type: ignore[return-value]
+
+
+def cached_apk_metadata() -> dict:
+    """get_apk_metadata() shells out to aapt2 + apksigner; cache briefly."""
+    ts_meta, meta = _RESULT_CACHE.get("meta", (0.0, None))
+    if meta is None or time.time() - ts_meta > _CACHE_TTL:
+        meta = get_apk_metadata()
+        _RESULT_CACHE["meta"] = (time.time(), meta)
+    return meta  # type: ignore[return-value]
 
 
 _SKIP_IFACE_KEYWORDS = (
@@ -1513,8 +1557,8 @@ def build_managed_apk_entries(base_url: str) -> list[dict[str, object]]:
                     "sizeBytes": total_bytes,
                     "sizeMb": f"{total_bytes / (1024 * 1024):.2f}",
                     "sha256": file_sha256(base_apk),
-                    "path": f"/apks/{bundle_dir.name}/",
-                    "downloadUrl": f"{base_url}/apks/{urllib.parse.quote(bundle_dir.name)}/base.apk",
+                    "path": f"/apks/{urllib.parse.quote(bundle_dir.name)}/{urllib.parse.quote(base_apk.name)}",
+                    "downloadUrl": f"{base_url}/apks/{urllib.parse.quote(bundle_dir.name)}/{urllib.parse.quote(base_apk.name)}",
                     "apks": [
                         {
                             "name": p.name,
@@ -1528,6 +1572,15 @@ def build_managed_apk_entries(base_url: str) -> list[dict[str, object]]:
                 }
             )
     return entries
+
+
+def _safe_filename(name: str) -> str:
+    """Reduce a server-side file name to a safe, printable ASCII-only token for headers."""
+    base = os.path.basename(name or "file.apk")
+    base = re.sub(r"[^A-Za-z0-9._-]+", "_", base)
+    if not base or base in (".", ".."):
+        base = "file.apk"
+    return base
 
 
 def resolve_apk_path(request_path: str) -> Path | None:
@@ -1636,6 +1689,9 @@ def build_provisioning_payload(
         ),
         "android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM": cert_b64,
         "android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED": True,
+        # QR enrollment is a device-setup step; Android 10 phones refuse QR-based
+        # enrollment unless this flag is set. Keep it — DPC policies enforce
+        # post-enrollment behavior instead.
         "android.app.extra.PROVISIONING_SKIP_ENCRYPTION": True,
     }
     if wifi_ssid:
@@ -1686,13 +1742,15 @@ def _write_svg_qr(matrix: list[list[bool]]) -> str:
 
 def generate_qr_bytes(payload_compact_json: str, fmt: str) -> bytes:
     """Render a QR code via qrencode (if installed), falling back to pure-Python."""
-    try:
-        cmd = ["qrencode", "-t", "SVG" if fmt == "svg" else "PNG", "-m", "4", "-l", "M", "-o", "-"]
-        proc = subprocess.run(cmd, input=payload_compact_json.encode("utf-8"),
-                              capture_output=True, check=True, timeout=10)
-        return proc.stdout
-    except (FileNotFoundError, subprocess.CalledProcessError):
-        pass
+    qrencode = shutil.which("qrencode")
+    if qrencode:
+        try:
+            cmd = [qrencode, "-t", "SVG" if fmt == "svg" else "PNG", "-m", "4", "-l", "M", "-o", "-"]
+            proc = subprocess.run(cmd, input=payload_compact_json.encode("utf-8"),
+                                  capture_output=True, check=True, timeout=10)
+            return proc.stdout
+        except (subprocess.SubprocessError, ValueError):
+            pass
     data = payload_compact_json.encode("utf-8")
     qr = QrCode.encode_binary(data, QrCode.Ecc.MEDIUM)
     size = qr.get_size()
@@ -1713,7 +1771,15 @@ def write_default_artifacts() -> None:
     payload = build_provisioning_payload(ips[0], PORT, str(meta["cert_sha256_base64"]))
     PROVISIONING_JSON_PATH.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     compact = json.dumps(payload, separators=(",", ":"))
-    PROVISIONING_QR_PNG_PATH.write_bytes(generate_qr_bytes(compact, "png"))
+    try:
+        PROVISIONING_QR_PNG_PATH.write_bytes(generate_qr_bytes(compact, "png"))
+    except Exception:  # best-effort startup artifact; never fatal
+        pass
+    for artifact in (PROVISIONING_JSON_PATH, PROVISIONING_QR_PNG_PATH):
+        try:
+            os.chmod(artifact, 0o600)
+        except OSError:
+            pass
 
 
 def render_index_html(
@@ -1725,6 +1791,7 @@ def render_index_html(
     wifi_password: str,
     wifi_security: str,
 ) -> str:
+    has_host = bool(selected_host)
     payload = build_provisioning_payload(
         selected_host,
         PORT,
@@ -1732,8 +1799,8 @@ def render_index_html(
         wifi_ssid=wifi_ssid,
         wifi_password=wifi_password,
         wifi_security=wifi_security,
-    )
-    payload_json = json.dumps(payload, indent=2)
+    ) if has_host else {}
+    payload_json = json.dumps(payload, indent=2) if has_host else ""
 
     qs = urllib.parse.urlencode(
         {
@@ -1742,21 +1809,28 @@ def render_index_html(
             "wifi_password": wifi_password,
             "wifi_security": wifi_security,
         }
-    )
+    ) if has_host else urllib.parse.urlencode({
+        "wifi_ssid": wifi_ssid,
+        "wifi_password": wifi_password,
+        "wifi_security": wifi_security,
+    })
 
-    ip_options = "\n".join(
+    ip_options = (
+        f'<option value="" {"selected" if not has_host else ""}>Pick a server IP…</option>\n'
+        if not has_host else ""
+    ) + "\n".join(
         f'<option value="{html.escape(ip)}" {"selected" if ip == selected_host else ""}>'
         f"{html.escape(ip)}:{PORT}</option>"
         for ip in candidate_ips
     )
 
     apk_status_badge = (
-        f'<span class="badge ok">Signed DPC v{meta["version_name"]} ({meta["size_mb"]} MB)</span>'
+        f'<span class="badge ok">DPC v{html.escape(str(meta["version_name"]))} · {meta["size_mb"]} MB</span>'
         if meta["exists"] and meta["cert_sha256_base64"]
-        else '<span class="badge err">APK Missing or Unsigned</span>'
+        else '<span class="badge err">APK missing / unsigned</span>'
     )
 
-    base_url = f"http://{selected_host}:{PORT}"
+    base_url = f"http://{selected_host or 'localhost'}:{PORT}"
     managed_apps = build_managed_apk_entries(base_url)
     app_rows_html = "\n".join(
         f"""<div class="app-row">
@@ -1772,345 +1846,287 @@ def render_index_html(
 
     total_lines, mapped_domains = hosts_stats
 
+    qr_box_html = (
+        f'<img id="qr-img" src="/qr.svg?{qs}" alt="Android MDM Provisioning QR Code" />'
+        if has_host else
+        '<div class="qr-placeholder"><strong>QR not generated yet</strong><br/>'
+        '<span>Pick a server IP under Wizard details to generate the QR code.</span></div>'
+    )
+    qr_note_html = (
+        f"DPC source<br/><code>http://{html.escape(selected_host)}:{PORT}/dumbphone-dpc.apk</code>"
+        if has_host else
+        "No server selected — enrollment QR is disabled until you pick a server IP."
+    )
+    save_qr_link = (
+        f'<a class="btn" href="/qr.png?{qs}" download="provisioning-qr.png">Save QR PNG</a>'
+        if has_host else ""
+    )
+    json_pre_html = (
+        html.escape(payload_json) if has_host
+        else "Pick a server IP under Wizard details to generate the provisioning payload."
+    )
+    wifi_step_host = html.escape(selected_host) if has_host else "pick the server IP under Wizard details"
+
+    # App icon average (#BAC3BD) washed 40% toward white => #F9F7EF
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>de-goop Provisioning Gateway</title>
+  <title>de-goop / provisioning</title>
   <style>
     :root {{
-      --bg: #0f172a;
-      --card: #1e293b;
-      --border: #334155;
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --ok-bg: #064e3b;
-      --ok-text: #6ee7b7;
-      --err-bg: #7f1d1d;
-      --err-text: #fca5a5;
+      --bg: #F9F7EF;
+      --paper: #FFFDF8;
+      --ink: #1A1D1B;
+      --muted: #5F6763;
+      --line: #1A1D1B;
+      --hairline: 1px solid #1A1D1B;
+      --ok: #2F5E4E;
+      --err: #8A3A2F;
     }}
     * {{ box-sizing: border-box; }}
     body {{
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: "Helvetica Neue", Inter, "DM Sans", Arial, sans-serif;
       background: var(--bg);
-      color: var(--text);
-      line-height: 1.5;
+      color: var(--ink);
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
     }}
-    .wrap {{
-      max-width: 1120px;
-      margin: 0 auto;
-      padding: 28px 20px 48px;
+    body::before {{
+      content: "";
+      position: fixed; inset: 0; pointer-events: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
+      opacity: .5;
     }}
-    header {{
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: 24px;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 16px;
+    .wrap {{ max-width: 1180px; margin: 0 auto; padding: 0 24px 48px; position: relative; }}
+    .topbar {{
+      display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
+      padding: 14px 0; border-bottom: var(--hairline);
+      font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted);
     }}
+    .masthead {{
+      display: grid; grid-template-columns: 1.4fr 1fr; border-bottom: var(--hairline);
+    }}
+    .masthead .title-block {{ padding: 28px 28px 28px 0; border-right: var(--hairline); }}
+    .masthead .meta-block {{ padding: 28px 0 28px 28px; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; }}
+    .eyebrow {{ font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin: 0 0 14px; }}
     h1 {{
-      margin: 0;
-      font-size: 1.55rem;
-      letter-spacing: -0.02em;
+      margin: 0; font-size: clamp(2.4rem, 6vw, 4.8rem); line-height: 0.92;
+      font-weight: 500; letter-spacing: -0.04em; text-transform: uppercase;
     }}
-    .sub {{
-      margin: 4px 0 0;
-      color: var(--muted);
-      font-size: 0.92rem;
-    }}
-    .muted {{
-      color: var(--muted);
-      font-size: 0.85rem;
-      margin-left: 6px;
-    }}
-    .badge {{
-      display: inline-block;
-      padding: 6px 12px;
-      border-radius: 999px;
-      font-size: 0.85rem;
-      font-weight: 600;
-    }}
-    .badge.ok {{ background: var(--ok-bg); color: var(--ok-text); }}
-    .badge.err {{ background: var(--err-bg); color: var(--err-text); }}
+    .lede {{ margin: 0; font-size: 14px; line-height: 1.7; color: var(--muted); max-width: 34ch; }}
+    .badge {{ font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; }}
+    .badge.ok {{ color: var(--ok); }}
+    .badge.err {{ color: var(--err); }}
     .grid {{
-      display: grid;
-      grid-template-columns: 400px 1fr;
-      gap: 24px;
-      align-items: start;
+      display: grid; grid-template-columns: minmax(280px, 420px) 1fr;
+      border-bottom: var(--hairline);
     }}
-    @media (max-width: 880px) {{
-      .grid {{ grid-template-columns: 1fr; }}
-    }}
-    .card {{
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 20px;
-    }}
+    .qr-placeholder {{ padding: 24px; border: 1px dashed rgba(26,29,27,0.4); text-align: center; color: var(--muted); font-size: 13px; line-height: 1.6; }}
+    .qr-placeholder strong {{ color: var(--ink); font-size: 14px; }}
+    .qr-col {{ padding: 28px 28px 28px 0; border-right: var(--hairline); }}
+    .steps-col {{ padding: 28px 0 28px 28px; }}
     .qr-box {{
-      background: #ffffff;
-      border-radius: 12px;
-      padding: 18px;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      margin-bottom: 14px;
+      background: #fff; border: var(--hairline); padding: 18px;
+      display: flex; justify-content: center; align-items: center;
     }}
-    .qr-box img {{
-      width: 100%;
-      max-width: 340px;
-      height: auto;
-      display: block;
-    }}
-    .btn-row {{
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin-top: 12px;
-    }}
-    a.btn, button.btn {{
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      background: var(--accent);
-      color: #082f49;
-      font-weight: 700;
-      font-size: 0.9rem;
-      padding: 9px 14px;
-      border-radius: 8px;
-      border: none;
-      text-decoration: none;
-      cursor: pointer;
-    }}
-    a.btn.secondary, button.btn.secondary {{
-      background: #334155;
-      color: var(--text);
-    }}
-    h2 {{
-      margin: 0 0 12px;
-      font-size: 1.12rem;
-    }}
-    ol.steps {{
-      margin: 0;
-      padding-left: 20px;
-    }}
-    ol.steps li {{
-      margin-bottom: 10px;
-    }}
-    .callout {{
-      background: rgba(56, 189, 248, 0.1);
-      border: 1px solid rgba(56, 189, 248, 0.35);
-      border-radius: 10px;
-      padding: 12px 14px;
-      font-size: 0.9rem;
-      margin-bottom: 14px;
+    .qr-box img {{ width: 100%; max-width: 340px; height: auto; display: block; }}
+    .qr-note {{
+      margin-top: 14px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;
+      color: var(--muted); line-height: 1.8;
     }}
     code {{
-      background: #0f172a;
-      border: 1px solid #334155;
-      padding: 2px 6px;
-      border-radius: 5px;
-      font-size: 0.86em;
-      color: #7dd3fc;
-      word-break: break-all;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.92em; color: var(--ink); word-break: break-all;
     }}
-    pre {{
-      background: #0b1120;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 14px;
-      overflow-x: auto;
-      font-size: 0.82rem;
-      line-height: 1.45;
-      color: #cbd5e1;
-      margin: 10px 0 0;
+    .section-label {{
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted);
+      margin: 0 0 20px; padding-bottom: 12px; border-bottom: var(--hairline);
     }}
-    .kv {{
-      display: grid;
-      grid-template-columns: 165px 1fr;
-      gap: 8px 12px;
-      font-size: 0.88rem;
-      margin-top: 8px;
+    ol.steps {{ list-style: none; margin: 0; padding: 0; }}
+    ol.steps li {{
+      display: grid; grid-template-columns: 42px 1fr; gap: 16px;
+      padding: 18px 0; border-bottom: 1px solid rgba(26,29,27,0.25); align-items: start;
     }}
-    .kv .k {{ color: var(--muted); }}
-    .app-row {{
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      padding: 10px 0;
-      border-top: 1px solid var(--border);
+    ol.steps li:last-child {{ border-bottom: none; padding-bottom: 0; }}
+    .num {{ font-size: 11px; letter-spacing: 0.1em; color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 3px; }}
+    .step-title {{ display: block; font-size: 14px; font-weight: 600; letter-spacing: 0.01em; margin-bottom: 4px; color: var(--ink); }}
+    .step-body {{ font-size: 14px; line-height: 1.75; color: #3E4542; max-width: 46ch; }}
+    .actions {{ display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 18px; }}
+    a.btn, button.btn {{
+      background: none; border: none; padding: 0; margin: 0; cursor: pointer;
+      font: inherit; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--muted); text-decoration: none; border-bottom: 1px solid transparent;
     }}
+    a.btn:hover, button.btn:hover {{ color: var(--ink); border-bottom-color: var(--ink); }}
+    details.wizard {{ border-bottom: var(--hairline); }}
+    details.wizard > summary {{
+      list-style: none; cursor: pointer; padding: 18px 0;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted);
+      display: flex; justify-content: space-between; align-items: baseline;
+    }}
+    details.wizard > summary::-webkit-details-marker {{ display: none; }}
+    details.wizard > summary:hover {{ color: var(--ink); }}
+    details.wizard > summary .toggle::before {{ content: "+ Expand"; }}
+    details.wizard[open] > summary .toggle::before {{ content: "− Close"; }}
+    .wizard-body {{ padding: 0 0 28px; display: grid; gap: 0; }}
+    .w-block {{ padding: 20px 0; border-top: 1px solid rgba(26,29,27,0.25); }}
+    .w-label {{ font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }}
+    .w-text {{ font-size: 14px; line-height: 1.75; color: #3E4542; max-width: 72ch; }}
+    .kv {{ display: grid; grid-template-columns: 180px 1fr; gap: 8px 16px; font-size: 13px; margin-top: 8px; }}
+    .kv .k {{ color: var(--muted); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; padding-top: 2px; }}
+    .app-row {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 12px 0; border-top: 1px solid rgba(26,29,27,0.2); }}
     .app-row:first-of-type {{ border-top: none; padding-top: 0; }}
-    .form-row {{
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      margin-top: 10px;
-    }}
-    label {{
-      display: block;
-      font-size: 0.82rem;
-      color: var(--muted);
-      margin-bottom: 4px;
-    }}
+    .form-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; max-width: 720px; }}
+    label {{ display: block; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }}
     input, select {{
-      width: 100%;
-      padding: 8px 10px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: #0f172a;
-      color: var(--text);
-      font-size: 0.9rem;
+      width: 100%; padding: 10px 0; border: none; border-bottom: 1px solid rgba(26,29,27,0.45);
+      background: transparent; color: var(--ink); font: inherit; font-size: 14px; border-radius: 0;
     }}
-    details {{
-      margin-top: 14px;
-      border-top: 1px solid var(--border);
-      padding-top: 12px;
-    }}
-    summary {{
-      cursor: pointer;
-      color: var(--accent);
-      font-weight: 600;
-      font-size: 0.9rem;
-    }}
-    .stack {{
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
+    input:focus, select:focus {{ outline: none; border-bottom-color: var(--ink); }}
+    pre {{
+      margin: 10px 0 0; padding: 16px; background: #F3EFE4; border: var(--hairline);
+      overflow-x: auto; font-size: 12px; line-height: 1.6; color: #3E4542;
     }}
     .events {{
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 0.82rem;
-      color: #cbd5e1;
-      background: #0b1120;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px;
-      max-height: 160px;
-      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.7;
+      color: #3E4542; padding: 14px 0; max-height: 180px; overflow-y: auto;
     }}
     .event-line {{ margin-bottom: 4px; }}
-    .event-line:last-child {{ margin-bottom: 0; }}
+    .muted {{ color: var(--muted); font-size: 12px; }}
+    @media (max-width: 860px) {{
+      .masthead, .grid {{ grid-template-columns: 1fr; }}
+      .masthead .title-block, .qr-col {{ border-right: none; border-bottom: var(--hairline); padding-right: 0; padding-bottom: 24px; }}
+      .masthead .meta-block, .steps-col {{ padding-left: 0; padding-top: 24px; }}
+      .form-grid {{ grid-template-columns: 1fr; }}
+      .kv {{ grid-template-columns: 1fr; gap: 2px; }}
+    }}
   </style>
 </head>
 <body>
   <div class="wrap">
-    <header>
-      <div>
-        <h1>de-goop Provisioning Gateway</h1>
-        <p class="sub">Scanning this QR code directly starts Android Device Owner enrollment and locks down the phone.</p>
+    <div class="topbar">
+      <span>de-goop / provisioning</span>
+      <span>{html.escape(selected_host + " : " + str(PORT) if selected_host else "—")}</span>
+    </div>
+
+    <div class="masthead">
+      <div class="title-block">
+        <p class="eyebrow">Device owner setup</p>
+        <h1>Lock the<br/>phone.</h1>
       </div>
-      {apk_status_badge}
-    </header>
+      <div class="meta-block">
+        {apk_status_badge}
+        <p class="lede">Scan the QR on a factory-reset welcome screen to enroll de-goop as Device Owner.</p>
+      </div>
+    </div>
 
     <div class="grid">
-      <div class="card">
+      <div class="qr-col">
+        <p class="section-label"><span>01 / Enrollment QR</span><span>Scan</span></p>
         <div class="qr-box">
-          <img id="qr-img" src="/qr.svg?{qs}" alt="Android MDM Provisioning QR Code" />
+          {qr_box_html}
         </div>
-        <div style="font-size: 0.86rem; color: var(--muted); text-align: center;">
-          Phone downloads DPC from:<br/>
-          <code>http://{html.escape(selected_host)}:{PORT}/dumbphone-dpc.apk</code>
+        <div class="qr-note">{qr_note_html}</div>
+        <div class="actions">
+          <a class="btn" href="/dumbphone-dpc.apk">Download APK</a>
+          {save_qr_link}
         </div>
-        <div class="btn-row" style="justify-content: center;">
-          <a class="btn" href="/dumbphone-dpc.apk">Download DPC APK</a>
-          <a class="btn secondary" href="/qr.png?{qs}" download="provisioning-qr.png">Save QR PNG</a>
-          <a class="btn secondary" href="/api/apps" target="_blank">Apps JSON</a>
-        </div>
+      </div>
 
-        <form method="GET" action="/" style="margin-top: 16px; border-top: 1px solid var(--border); padding-top: 14px;">
-          <label for="host">Server LAN IP (reachable by phone)</label>
-          <select id="host" name="host" onchange="this.form.submit()">
-            {ip_options}
-          </select>
+      <div class="steps-col">
+        <p class="section-label"><span>02 / Setup</span><span>4 steps</span></p>
+        <ol class="steps">
+          <li>
+            <span class="num">01</span>
+            <div><span class="step-title">Factory reset</span><div class="step-body">Start at the initial <strong>Welcome</strong> screen. QR enrollment only works before setup completes.</div></div>
+          </li>
+          <li>
+            <span class="num">02</span>
+            <div><span class="step-title">Open QR setup</span><div class="step-body">Tap any blank area around the Welcome title <strong>6 times</strong> quickly. The QR setup camera opens.</div></div>
+          </li>
+          <li>
+            <span class="num">03</span>
+            <div><span class="step-title">Connect Wi-Fi</span><div class="step-body">Join the same network as this server (<code>{wifi_step_host}</code>). Or embed Wi-Fi in the QR under Wizard details.</div></div>
+          </li>
+          <li>
+            <span class="num">04</span>
+            <div><span class="step-title">Scan &amp; enroll</span><div class="step-body">Scan the QR. Android downloads the DPC, activates Device Owner, and opens de-goop.</div></div>
+          </li>
+        </ol>
+      </div>
+    </div>
 
-          <details {"open" if wifi_ssid else ""}>
-            <summary>Optional: Embed Wi-Fi credentials in QR (zero-touch Wi-Fi)</summary>
-            <div style="margin-top: 10px;">
-              <label for="wifi_ssid">Wi-Fi SSID</label>
-              <input id="wifi_ssid" name="wifi_ssid" value="{html.escape(wifi_ssid)}" placeholder="Leave blank to pick Wi-Fi on phone" />
-            </div>
-            <div class="form-row">
+    <details class="wizard">
+      <summary><span>Wizard details</span><span class="toggle"></span></summary>
+      <div class="wizard-body">
+        <div class="w-block">
+          <div class="w-label">Network / QR options</div>
+          <form method="GET" action="/">
+            <div class="form-grid">
               <div>
-                <label for="wifi_password">Wi-Fi Password</label>
-                <input id="wifi_password" name="wifi_password" type="password" value="{html.escape(wifi_password)}" placeholder="Network password" />
+                <label for="host">Server LAN IP (reachable by phone)</label>
+                <select id="host" name="host" onchange="this.form.submit()">
+                  {ip_options}
+                </select>
               </div>
               <div>
-                <label for="wifi_security">Security</label>
+                <label for="wifi_security">Wi-Fi security</label>
                 <select id="wifi_security" name="wifi_security">
                   <option value="WPA" {"selected" if wifi_security == "WPA" else ""}>WPA / WPA2 / WPA3</option>
                   <option value="WEP" {"selected" if wifi_security == "WEP" else ""}>WEP</option>
                   <option value="NONE" {"selected" if wifi_security == "NONE" else ""}>Open (None)</option>
                 </select>
               </div>
+              <div>
+                <label for="wifi_ssid">Wi-Fi SSID (optional, embedded in QR)</label>
+                <input id="wifi_ssid" name="wifi_ssid" value="{html.escape(wifi_ssid)}" placeholder="Leave blank to pick on phone" />
+              </div>
+              <div>
+                <label for="wifi_password">Wi-Fi password</label>
+                <input id="wifi_password" name="wifi_password" type="password" value="{html.escape(wifi_password)}" placeholder="Network password" />
+              </div>
             </div>
-            <div class="btn-row">
-              <button class="btn" type="submit">Update QR Code</button>
-              <a class="btn secondary" href="/?host={urllib.parse.quote(selected_host)}">Clear Wi-Fi</a>
+            <div class="actions" style="margin-top:16px;">
+              <button class="btn" type="submit">Update QR</button>
+              <a class="btn" href="/?host={urllib.parse.quote(selected_host)}">Clear Wi-Fi</a>
+              <a class="btn" href="/api/apps" target="_blank">Apps JSON</a>
             </div>
-          </details>
-        </form>
-      </div>
-
-      <div class="stack">
-        <div class="card">
-          <h2>How to Scan &amp; Lock the Phone</h2>
-          <div class="callout">
-            <strong>Important:</strong> Android only allows QR Device Owner lockdown from a <strong>factory-reset Welcome screen</strong>. Once enrolled, open <strong>de-goop</strong> on the phone to update the DPC in-place and install other apps silently without wiping.
-          </div>
-          <ol class="steps">
-            <li><strong>Factory reset</strong> the Android phone so it starts at the initial <strong>Welcome / Start</strong> setup screen.</li>
-            <li>Tap any blank area around the Welcome title <strong>6 times in rapid succession</strong> until the Android QR setup camera opens.</li>
-            <li>Connect to your local Wi-Fi (<code>{html.escape(selected_host)}</code> subnet) when prompted — or embed Wi-Fi credentials in the QR on the left.</li>
-            <li>Scan the QR code on the left. Android downloads <code>dumbphone-dpc.apk</code> from port <code>{PORT}</code>, activates Device Owner MDM, and starts de-goop with the <strong>local DNS VPN</strong> and <strong>MDM Apps</strong> manager.</li>
-          </ol>
+          </form>
         </div>
 
-        <div class="card">
-          <h2>Managed APKs Served to Phone (<code>/api/apps</code>)</h2>
+        <div class="w-block">
+          <div class="w-label">Managed APKs served to phone</div>
           {app_rows_html}
         </div>
 
-        <div class="card">
-          <h2>Live Phone Provisioning Activity</h2>
+        <div class="w-block">
+          <div class="w-label">Live provisioning activity</div>
           <div id="events" class="events">Waiting for phone to scan QR or fetch managed APKs...</div>
         </div>
 
-        <div class="card">
-          <h2>Active Build &amp; Policy Summary</h2>
+        <div class="w-block">
+          <div class="w-label">Build &amp; policy</div>
           <div class="kv">
-            <div class="k">Package / Receiver</div>
-            <div><code>{ADMIN_COMPONENT}</code></div>
-            <div class="k">Signer SHA-256 (B64)</div>
-            <div><code>{html.escape(str(meta["cert_sha256_base64"]))}</code></div>
-            <div class="k">DNS Filtering</div>
-            <div>Two modes: <strong>DNS VPN on</strong> = local VPN filtering DNS against the Steven Black hosts blocklist (ads/malware/porn/gambling blocked; WhatsApp/Signal and Android Auto allowed); <strong>VPN off (filtered DNS only)</strong> = strict Control D filtered Private DNS with always-on VPN cleared. Chrome additionally enforces a managed <code>URLBlocklist</code>.</div>
-            <div class="k">Restrictions</div>
-            <div><code>DISALLOW_INSTALL_UNKNOWN_SOURCES</code>, <code>DISALLOW_SAFE_BOOT</code>, <code>DISALLOW_FACTORY_RESET</code>, <code>DISALLOW_ADD_USER</code>, <code>DISALLOW_CONFIG_PRIVATE_DNS</code>, <code>DISALLOW_DEBUGGING_FEATURES</code>; <code>DISALLOW_CONFIG_DATE_TIME</code> is applied only during the factory-reset countdown.</div>
-            <div class="k">App Enforcement</div>
-            <div>Default-allow Play Store + instant suspension/hiding of social feeds &amp; third-party browsers (<code>ACTION_PACKAGE_ADDED</code> + boot sweep)</div>
-            <div class="k">Embedded Blocklist</div>
-            <div>{mapped_domains:,} blocked host records ({total_lines:,} lines) synced daily via <code>HostsSyncWorker</code> into on-device <code>filesDir/hosts.txt</code> for the local DNS VPN, plus hardcoded social domains in Chrome's managed <code>URLBlocklist</code></div>
+            <div class="k">Package / Receiver</div><div><code>{ADMIN_COMPONENT}</code></div>
+            <div class="k">Signer SHA-256 (B64)</div><div><code>{html.escape(str(meta["cert_sha256_base64"]))}</code></div>
+            <div class="k">DNS filtering</div><div class="w-text">DNS VPN on: local VPN filters DNS against Steven Black hosts (ads/malware/porn/gambling blocked; WhatsApp/Signal and Android Auto allowed). VPN off: strict Control D filtered Private DNS, always-on VPN cleared. Chrome also enforces a managed URLBlocklist.</div>
+            <div class="k">Restrictions</div><div class="w-text"><code>DISALLOW_INSTALL_UNKNOWN_SOURCES</code>, <code>DISALLOW_SAFE_BOOT</code>, <code>DISALLOW_FACTORY_RESET</code>, <code>DISALLOW_ADD_USER</code>, <code>DISALLOW_CONFIG_PRIVATE_DNS</code>, <code>DISALLOW_DEBUGGING_FEATURES</code>; <code>DISALLOW_CONFIG_DATE_TIME</code> only during factory-reset countdown.</div>
+            <div class="k">App enforcement</div><div class="w-text">Default-allow Play installs; instant suspension/hiding of social feeds and third-party browsers.</div>
+            <div class="k">Embedded blocklist</div><div class="w-text">{mapped_domains:,} blocked host records ({total_lines:,} lines) synced daily into on-device hosts for local DNS VPN, plus hardcoded social domains in Chrome URLBlocklist.</div>
           </div>
         </div>
 
-        <div class="card">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
-            <h2 style="margin: 0;">Provisioning JSON Payload</h2>
-            <button class="btn secondary" type="button" onclick="navigator.clipboard.writeText(document.getElementById('json-pre').textContent)">Copy JSON</button>
-          </div>
-          <pre id="json-pre">{html.escape(payload_json)}</pre>
+        <div class="w-block">
+          <div class="w-label">Provisioning JSON payload</div>
+          <pre id="json-pre">{json_pre_html}</pre>
+          <div class="actions" style="margin-top:12px;"><button class="btn" type="button" onclick="navigator.clipboard.writeText(document.getElementById('json-pre').textContent)">Copy JSON</button></div>
         </div>
       </div>
-    </div>
+    </details>
   </div>
   <script>
     async function refreshEvents() {{
@@ -2119,10 +2135,17 @@ def render_index_html(
         if (!res.ok) return;
         const items = await res.json();
         const box = document.getElementById('events');
-        if (!items.length) return;
-        box.innerHTML = items.map(e =>
-          `<div class="event-line">[${{e.time}}] <strong>${{e.kind}}</strong> from ${{e.ip}} — ${{e.detail}}</div>`
-        ).join('');
+        box.replaceChildren();
+        for (const e of items) {{
+          const line = document.createElement('div');
+          line.className = 'event-line';
+          line.appendChild(document.createTextNode('[' + String(e.time || '') + '] '));
+          const strong = document.createElement('strong');
+          strong.textContent = String(e.kind || '');
+          line.appendChild(strong);
+          line.appendChild(document.createTextNode(' ' + String(e.ip || '') + ' — ' + String(e.detail || '')));
+          box.appendChild(line);
+        }}
       }} catch (_) {{}}
     }}
     setInterval(refreshEvents, 2000);
@@ -2136,26 +2159,52 @@ def render_index_html(
 class ProvisioningHandler(BaseHTTPRequestHandler):
     server_version = "de-goop/1.0"
 
+    def send_response(self, code, message=None):  # type: ignore[no-untyped-def]
+        super().send_response(code, message)
+        self.send_header("X-Content-Type-Options", "nosniff")
+
     def _parse_params(self) -> tuple[str, urllib.parse.ParseResult, dict[str, str]]:
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
-        candidates = detect_candidate_ips()
-        host = query.get("host", [candidates[0]])[0]
-        if host not in candidates:
-            host = candidates[0]
+        candidates = cached_candidate_ips()
+        host = query.get("host", [""])[0].strip()
+        if host and host not in candidates:
+            host = ""
+        security = query.get("wifi_security", ["WPA"])[0].strip().upper() or "WPA"
+        if security not in {"WPA", "WEP", "NONE"}:
+            security = "WPA"
         params = {
             "host": host,
             "wifi_ssid": query.get("wifi_ssid", [""])[0].strip(),
             "wifi_password": query.get("wifi_password", [""])[0],
-            "wifi_security": query.get("wifi_security", ["WPA"])[0].strip() or "WPA",
+            "wifi_security": security,
         }
         return parsed.path, parsed, params
 
     def _base_url_from_request(self, fallback_host: str) -> str:
         host_header = (self.headers.get("Host") or "").strip()
         if host_header:
-            return f"http://{host_header}"
-        return f"http://{fallback_host}:{PORT}"
+            try:
+                hostname = urllib.parse.urlsplit(f"http://{host_header}").hostname or ""
+            except Exception:
+                hostname = ""
+            allowed = set(cached_candidate_ips()) | {"localhost", "127.0.0.1", "::1"}
+            if hostname and hostname in allowed:
+                return f"http://{hostname}:{PORT}"
+        return f"http://{fallback_host or 'localhost'}:{PORT}"
+
+    def log_message(self, format, *args):  # type: ignore[no-untyped-def]
+        """Override to keep secrets out of access logs (query strings carry Wi-Fi passwords)."""
+        msg = format % args
+        try:
+            if "?" in msg:
+                path, query = msg.split("?", 1)
+                pairs = urllib.parse.parse_qsl(query, keep_blank_values=True)
+                redacted = [(k, "[redacted]" if k == "wifi_password" else v) for k, v in pairs]
+                msg = path + "?" + urllib.parse.urlencode(redacted)
+        except Exception:
+            pass
+        super().log_message("%s", msg)
 
     def _serve_apk(self, apk_file: Path, head_only: bool) -> None:
         total_size = apk_file.stat().st_size
@@ -2165,7 +2214,7 @@ class ProvisioningHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/vnd.android.package-archive")
             self.send_header("Content-Length", str(total_size))
             self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Disposition", f'attachment; filename="{apk_file.name}"')
+            self.send_header("Content-Disposition", f'attachment; filename="{_safe_filename(apk_file.name)}"')
             self.end_headers()
             return
 
@@ -2176,39 +2225,55 @@ class ProvisioningHandler(BaseHTTPRequestHandler):
 
         if range_header and range_header.startswith("bytes="):
             byte_range = range_header[len("bytes="):].split(",")[0].strip()
-            if "-" in byte_range:
+            try:
                 s_part, e_part = byte_range.split("-", 1)
                 if s_part:
                     start = int(s_part)
-                if e_part:
-                    end = min(int(e_part), total_size - 1)
+                    if e_part:
+                        end = min(int(e_part), total_size - 1)
+                    else:
+                        end = total_size - 1
+                elif e_part:
+                    # suffix range: last N bytes (RFC 9110)
+                    suffix = int(e_part)
+                    if suffix <= 0:
+                        raise ValueError("invalid suffix range")
+                    start = max(0, total_size - suffix)
+                    end = total_size - 1
+                else:
+                    raise ValueError("invalid range")
                 if start > end or start >= total_size:
-                    self.send_error(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
-                    return
+                    raise ValueError("unsatisfiable range")
                 status = HTTPStatus.PARTIAL_CONTENT
+            except ValueError:
+                self.send_error(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                return
 
         length = end - start + 1
         self.send_response(status)
         self.send_header("Content-Type", "application/vnd.android.package-archive")
         self.send_header("Content-Length", str(length))
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Content-Disposition", f'attachment; filename="{apk_file.name}"')
+        self.send_header("Content-Disposition", f'attachment; filename="{_safe_filename(apk_file.name)}"')
         if status == HTTPStatus.PARTIAL_CONTENT:
             self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
         self.end_headers()
 
         sent = 0
-        with apk_file.open("rb") as f:
-            f.seek(start)
-            remaining = length
-            while remaining > 0:
-                chunk = f.read(min(65536, remaining))
-                if not chunk:
-                    break
-                self.wfile.write(chunk)
-                sent += len(chunk)
-                remaining -= len(chunk)
-        record_event("APK DOWNLOAD", self.client_address[0], f"{apk_file.name}: {sent:,} bytes")
+        try:
+            with apk_file.open("rb") as f:
+                f.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = f.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    sent += len(chunk)
+                    remaining -= len(chunk)
+            record_event("APK DOWNLOAD", self.client_address[0], f"{apk_file.name}: {sent:,} bytes")
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass  # client went away mid-download
 
     def do_HEAD(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -2219,13 +2284,12 @@ class ProvisioningHandler(BaseHTTPRequestHandler):
                 return
             self._serve_apk(apk_file, head_only=True)
             return
-        self.send_response(HTTPStatus.OK)
-        self.end_headers()
+        self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
 
     def do_GET(self) -> None:
         path, _, params = self._parse_params()
-        meta = get_apk_metadata()
-        candidates = detect_candidate_ips()
+        meta = cached_apk_metadata()
+        candidates = cached_candidate_ips()
 
         if path == "/":
             hosts_stats = count_hosts_entries()
@@ -2271,6 +2335,9 @@ class ProvisioningHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/provisioning.json":
+            if not params["host"]:
+                self.send_error(HTTPStatus.BAD_REQUEST, "Select a server IP first")
+                return
             payload = build_provisioning_payload(
                 params["host"],
                 PORT,
@@ -2289,6 +2356,9 @@ class ProvisioningHandler(BaseHTTPRequestHandler):
             return
 
         if path in ("/qr.svg", "/qr.png"):
+            if not params["host"]:
+                self.send_error(HTTPStatus.BAD_REQUEST, "Select a server IP first")
+                return
             payload = build_provisioning_payload(
                 params["host"],
                 PORT,
@@ -2298,8 +2368,15 @@ class ProvisioningHandler(BaseHTTPRequestHandler):
                 wifi_security=params["wifi_security"],
             )
             payload_compact = json.dumps(payload, separators=(",", ":"))
+            if len(payload_compact.encode("utf-8")) > 2900:
+                self.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Provisioning payload too large for a QR code")
+                return
             fmt = "svg" if path.endswith(".svg") else "png"
-            data = generate_qr_bytes(payload_compact, fmt)
+            try:
+                data = generate_qr_bytes(payload_compact, fmt)
+            except Exception:
+                self.send_error(HTTPStatus.INTERNAL_SERVER_ERROR, "QR generation failed")
+                return
             self.send_response(HTTPStatus.OK)
             self.send_header(
                 "Content-Type",

@@ -60,28 +60,34 @@ class InviteServer(context: Context, private val port: Int) {
 
     private fun handle(socket: Socket) {
         socket.use { s ->
-            val reader = s.getInputStream().bufferedReader()
-            val requestLine = reader.readLine() ?: return
-            while (true) {
-                val header = reader.readLine() ?: break
-                if (header.isEmpty()) break
-            }
-            val path = requestLine.split(" ").getOrElse(1) { "/" }.substringBefore('?')
-            val (contentType, bytes) = when (path) {
-                "/", "/index.html" -> "text/html; charset=utf-8" to indexHtml().toByteArray()
-                "/qr.png" -> "image/png" to (qrPng(provisioningPayload()) ?: return)
-                "/provisioning.json" -> "application/json" to provisioningPayload().toByteArray()
-                "/dumbphone-dpc.apk" -> {
-                    val apk = File(appContext.applicationInfo.sourceDir)
-                    "application/octet-stream" to apk.readBytes()
+            try {
+                s.soTimeout = 10000
+                val reader = s.getInputStream().bufferedReader()
+                val requestLine = reader.readLine() ?: return
+                while (true) {
+                    val header = reader.readLine() ?: break
+                    if (header.isEmpty()) break
                 }
-                else -> "text/plain" to "Not found".toByteArray()
-            }
-            val out = s.getOutputStream()
-            out.write(("HTTP/1.1 200 OK\r\nContent-Type: $contentType\r\n" +
-                    "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray())
-            out.write(bytes)
-            out.flush()
+                val path = requestLine.split(" ").getOrElse(1) { "/" }.substringBefore('?')
+                val (status, contentType, bytes) = when (path) {
+                    "/", "/index.html" -> Triple("200 OK", "text/html; charset=utf-8", indexHtml().toByteArray())
+                    "/qr.png" -> {
+                        val png = qrPng(provisioningPayload()) ?: return
+                        Triple("200 OK", "image/png", png)
+                    }
+                    "/provisioning.json" -> Triple("200 OK", "application/json", provisioningPayload().toByteArray())
+                    "/dumbphone-dpc.apk" -> {
+                        val apk = File(appContext.applicationInfo.sourceDir)
+                        Triple("200 OK", "application/octet-stream", apk.readBytes())
+                    }
+                    else -> Triple("404 Not Found", "text/plain", "Not found".toByteArray())
+                }
+                val out = s.getOutputStream()
+                out.write(("HTTP/1.1 $status\r\nContent-Type: $contentType\r\n" +
+                        "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray())
+                out.write(bytes)
+                out.flush()
+            } catch (_: Exception) {}
         }
     }
 
@@ -91,6 +97,8 @@ class InviteServer(context: Context, private val port: Int) {
         json.put("android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION", "http://${lanIp() ?: "localhost"}:$port/dumbphone-dpc.apk")
         json.put("android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM", signatureChecksum(appContext) ?: "")
         json.put("android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED", true)
+        // QR enrollment is a device-setup step; Android 10 phones refuse QR-based
+        // enrollment unless this flag is set. Keep it.
         json.put("android.app.extra.PROVISIONING_SKIP_ENCRYPTION", true)
         return json.toString()
     }

@@ -54,7 +54,41 @@ After enrollment, open **de-goop** on the phone — your Device Owner policy app
 - **Server / F-Droid / Invite** tabs: install approved APKs from your local server, browse F-Droid, or host the provisioning page for a friend.
 - **DNS VPN toggle**: on by default, routing DNS through a local VPN with the Steven Black hosts blocklist (ads, malware, porn, gambling); WhatsApp/Signal and Android Auto are allowed. **Turn off VPN (filtered DNS only)** switches to strict Control D filtered Private DNS without an always-on VPN.
 - **Factory reset phone**: starts a **168-hour** countdown (raisable in 24-hour steps, never lowered), followed by a 24-hour window. When the window opens, de-goop shows a 30-second "please stick around" prompt before enabling the reset button; **I'll stay** cancels it.
-- Chrome is kept as the system WebView provider with a managed `URLBlocklist`; other third-party browsers are blocked by default, and `DISALLOW_CONFIG_DATE_TIME` is enforced only during the factory-reset countdown.
+- **My blocks** — block apps, track screen time per app, and block sites in Chrome — see below.
+- `DISALLOW_CONFIG_DATE_TIME` is enforced only during the factory-reset countdown.
+
+## My blocks — blocking apps, time-usage warnings, sites in Chrome
+
+The **My blocks** tab sets the guardrails:
+
+**Block apps.** Each installed app shows a **Block now** button; two confirmations later it
+is permanently blocked (the app stays suspended and cannot be removed in de-goop). The card
+also shows whether the block comes from built-in policy or from you.
+Built-in policy already blocks social/media apps, third-party browsers, Tor Browser and
+Tor Browser Alpha; WhatsApp/Telegram, Secure SMS, Google Maps, Play Store and the launcher,
+System UI and setup-wizard components are never blocked. Your permanent blocks stick —
+de-goop re-applies them on every policy sweep.
+
+**Screen-time warnings (30-minute limit).** Tap **Watch 30 min** on an app to arm the
+limit. Usage access must be granted first — de-goop will prompt you to turn it on
+(Settings → Usage access). The card shows how much time you've used the app over the last 24 hours. Once an app crosses **30 minutes** of screen time over the last 24 hours,
+de-goop nags once per app:
+"Permanently block this app?" — or not: open My blocks, block the app, or just stop
+watching. The prompt fires for user-installed apps, Chrome, and any app you explicitly
+watch.
+
+**Block sites in Chrome.** Chrome is kept (it is the System WebView provider, so it is
+hidden instead of suspended) and is locked down with a managed **URLBlocklist**: a set of
+default social/streaming domains (YouTube, Netflix, X, Instagram, TikTok, Facebook,
+Reddit, Snapchat, Twitch, Vimeo, … — see the app source) plus anything you add yourself with the
+**Block a website in Chrome** field — enter a bare domain, e.g. `example.com` (all
+subdomains are blocked). Chrome is also configured at the MDM level: no NTP feed
+suggestions, notifications disabled, SafeSearch and YouTube restricted mode forced on,
+and Chrome's built-in DNS-over-HTTPS and async DNS client are disabled so lookups go
+through the Android resolver into the local DNS filter.
+
+**Note the split:** Chrome is unusable as a browser (hidden + URLBlocklist) yet still
+works for in-app WebViews; every other browser is blocked entirely.
 
 ## Invite a friend (no computer needed)
 
@@ -88,3 +122,10 @@ appear in de-goop's app list.
 - The server is a plain HTTP server on your LAN; don't expose port 4466 to the internet.
 - `DISALLOW_FACTORY_RESET` and `DISALLOW_DEBUGGING_FEATURES` are enforced after enrollment;
   recovery-mode wipe still works if you ever need to reset the phone.
+
+## License & use
+
+de-goop is a personal tool: use it on your own phones and with your own data. It is
+licensed MIT — see the [LICENSE](LICENSE) file in the repository. Download the hosts
+blocklist at runtime as documented (see the README), don't redistribute it, and don't
+enroll anyone else's device without their permission.

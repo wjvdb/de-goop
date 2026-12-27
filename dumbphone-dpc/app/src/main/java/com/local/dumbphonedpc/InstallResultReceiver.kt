@@ -11,6 +11,17 @@ import android.widget.Toast
 class InstallResultReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        // On self-updates the system may tear down the process before it can read the
+        // result intent, so EXTRA_STATUS may not survive. In that case the system's own
+        // notification already confirms the outcome; show a neutral message instead of a
+        // false "Install failed (1)" toast.
+        if (!intent.hasExtra(PackageInstaller.EXTRA_STATUS)) {
+            DumbphoneDeviceAdminReceiver.restoreUnknownSourcesRestriction(context)
+            Toast.makeText(context, "Install finished — check notifications for confirmation", Toast.LENGTH_LONG).show()
+            notifyActivity(context, success = true, packageName = "", message = "Install finished — check notifications")
+            return
+        }
+
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val packageName = intent.getStringExtra(PackageInstaller.EXTRA_PACKAGE_NAME) ?: ""
         val statusMsg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
@@ -39,6 +50,7 @@ class InstallResultReceiver : BroadcastReceiver() {
                     ).show()
                 }
             }
+            notifyActivity(context, success = false, packageName = packageName, message = "Install needs confirmation")
             return
         }
 
@@ -46,11 +58,14 @@ class InstallResultReceiver : BroadcastReceiver() {
         val message = if (success) {
             "Installed $packageName"
         } else {
-            "Install failed ($status): $statusMsg"
+            "Install failed ($status)${if (statusMsg.isNotBlank()) ": $statusMsg" else ""}"
         }
 
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        notifyActivity(context, success = success, packageName = packageName, message = message)
+    }
 
+    private fun notifyActivity(context: Context, success: Boolean, packageName: String, message: String) {
         val updateIntent = Intent(ACTION_INSTALL_RESULT).apply {
             setPackage(context.packageName)
             putExtra(EXTRA_SUCCESS, success)

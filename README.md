@@ -31,7 +31,7 @@ Android ships with enterprise management (MDM) built right in—the same lock-do
 ## What you get
 
 - **Real enforcement, not willpower** — Device Owner mode locks down an app denylist so distracting apps can't just creep back on during a weak moment.
-- **Local DNS VPN + VPN-off mode *(new in v2.0)*** — Filter distractions locally at the network level, with a VPN-off mode when you need it.
+- **Local DNS VPN + VPN-off mode** — Filter distractions locally at the network level, with a VPN-off mode when you need it.
 - **Chrome URL blocking & network-wide DNS filtering** — Chrome enforces a managed `URLBlocklist` while the local DNS VPN filters hosts across the phone.
 - **Silent app installs from your own server** — Push only the apps you approve straight from your computer (HTTP server on port `4466`).
 - **100% yours & self-hosted** — Your signing key is generated locally on your computer. Signing keys, APKs, and downloaded blocklists stay out of git.
@@ -117,5 +117,19 @@ if ($LASTEXITCODE -eq 0) { adb shell dpm set-device-owner com.local.dumbphonedpc
 
 ## Credits
 
-- The local DNS filtering/VPN implementation is based on and inspired by **[DNSNet](https://github.com/t895/DNSNet)** by [t895 (Charles Lombardo)](https://github.com/t895) (GPL-3.0) — a DNS-based host blocker for Android.
-- Hosts blocklist data: **[Steven Black's unified hosts](https://github.com/StevenBlack/hosts)**.
+- The local DNS filtering/VPN is based on and inspired by **[DNSNet](https://github.com/t895/DNSNet)** by [t895 (Charles Lombardo)](https://github.com/t895) (GPL-3.0). The design is borrowed; the implementation (Kotlin + the Rust tunnel core, written specifically for this project) is original work and is not a fork of DNSNet.
+- **QR code generation** — server-side QR codes use [Nayuki's QR Code Generator library](https://www.nayuki.io/page/qr-code-generator-library) (MIT), vendored into `server.py`. Invite-server QR codes use [ZXing](https://github.com/zxing/zxing) core 3.5.3 (Apache 2.0).
+- **Hosts blocklist data** — downloaded at runtime by the app (never bundled with this repo) from **[Steven Black's unified hosts](https://github.com/StevenBlack/hosts)**, licensed MIT.
+- **Rust DNS core** — the `rust/degoop-dns` crate is original Rust code written for this project; see that directory for its own header comments about the design it borrows from DNSNet.
+
+## License
+
+The de-goop project is licensed under the MIT License — see [LICENSE](LICENSE).
+Third-party components keep their own licenses, as noted in Credits.
+
+## Use
+
+de-goop is a personal tool. Use it on your own phones, with your own data, and with
+the owner's permission if you are helping someone else set one up. Don't enroll phones
+that aren't yours, don't share the provisioning QR code or local server URL with others,
+and don't collect or keep enrollment data for devices you don't own.

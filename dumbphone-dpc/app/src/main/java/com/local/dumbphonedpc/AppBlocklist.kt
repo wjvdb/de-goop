@@ -214,7 +214,11 @@ object AppBlocklist {
         "com.finch.finch",
         "com.habitrpg.android.habitica",
         "com.strava",
-        "in.sweatco.app"
+        "in.sweatco.app",
+
+        // Tor Browser + Tor Browser Alpha
+        "org.torproject.torbrowser",
+        "org.torproject.torbrowser_alpha"
     )
 
     fun getUserBlockedPackages(context: Context): Set<String> {
@@ -291,6 +295,10 @@ object AppBlocklist {
         "com.google.android.gms",             // Play services — suspending breaks everything
         "com.google.android.gsf"
     )
+
+    fun isProtectedPackage(packageName: String): Boolean = PROTECTED_PACKAGES.contains(packageName)
+
+    fun isAllowlistedPackage(packageName: String): Boolean = ALLOWLIST_PACKAGES.contains(packageName)
 
     /**
      * Resolve the set of packages registering as HTTP/HTTPS VIEW handlers once per sweep.

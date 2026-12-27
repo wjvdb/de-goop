@@ -5,10 +5,17 @@
 # Usage: scripts/build-rust.sh [aarch64-linux-android] [x86_64-linux-android]
 set -euo pipefail
 
+if [ "$#" -lt 1 ]; then
+  echo "Usage: $0 <target> [<target> ...]" >&2
+  echo "Targets: aarch64-linux-android  x86_64-linux-android  armv7-linux-androideabi  i686-linux-android" >&2
+  exit 1
+fi
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CRATE="$ROOT/dumbphone-dpc/rust/degoop-dns"
 ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
-NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/*/ 2>/dev/null | sort -V | tail -1)}"
+NDK_DIR="${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/*/ 2>/dev/null | sort -V 2>/dev/null | tail -1)}"
+[ -z "$NDK_DIR" ] && NDK_DIR="${ANDROID_HOME}/ndk/$(ls "$ANDROID_HOME/ndk" 2>/dev/null | sort -s | tail -1)"
 [ -n "$NDK_DIR" ] || { echo "No NDK found under $ANDROID_HOME/ndk" >&2; exit 1; }
 echo "Using NDK: $NDK_DIR"
 
@@ -29,12 +36,20 @@ for target in "$@"; do
     env_name="${env_name//-/_}"
     # Rust's armv7 default enables NEON; drop it so pre-NEON ARMv7 CPUs
     # (rare, but real) don't SIGILL on the hot path.
-    extra_env=()
-    [ "$target" = "armv7-linux-androideabi" ] && extra_env=("RUSTFLAGS=-C target-feature=-neon")
-    env "${extra_env[@]}" "CC=$clang" "CXX=${clang}++" \
+    rustflags=""
+    [ "$target" = "armv7-linux-androideabi" ] && rustflags="-C target-feature=-neon"
+    # NB: no array expansion here — bash 3.2 (macOS) errors on empty arrays under set -u.
+    if [ -n "$rustflags" ]; then
+      RUSTFLAGS="$rustflags" CC="$clang" CXX="${clang}++" \
         "CARGO_TARGET_${env_name}_LINKER=$clang" \
         "CARGO_TARGET_${env_name}_CC=$clang" \
         cargo build --release --manifest-path "$CRATE/Cargo.toml" --target "$target"
+    else
+      CC="$clang" CXX="${clang}++" \
+        "CARGO_TARGET_${env_name}_LINKER=$clang" \
+        "CARGO_TARGET_${env_name}_CC=$clang" \
+        cargo build --release --manifest-path "$CRATE/Cargo.toml" --target "$target"
+    fi
     out="$ROOT/dumbphone-dpc/app/src/main/jniLibs/$abi"
     mkdir -p "$out"
     cp "$CRATE/target/$target/release/libdegoop_dns.so" "$out/libdegoop_dns.so"

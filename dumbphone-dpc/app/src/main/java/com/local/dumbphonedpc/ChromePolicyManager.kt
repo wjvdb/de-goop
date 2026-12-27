@@ -14,6 +14,8 @@ import android.os.Bundle
  */
 object ChromePolicyManager {
     private const val CHROME_PACKAGE = "com.android.chrome"
+    private const val PREFS = "chrome_policy"
+    private const val KEY_USER_BLOCKED_DOMAINS = "user_blocked_domains"
 
     /** Social media / content platforms to block in Chrome. */
     private val BLOCKED_DOMAINS = listOf(
@@ -26,16 +28,43 @@ object ChromePolicyManager {
         "imgur.com", "vimeo.com", "threads.net", "bsky.app"
     )
 
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun getUserBlockedDomains(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_USER_BLOCKED_DOMAINS, emptySet())?.toSet() ?: emptySet()
+
+    fun normalizeDomain(raw: String): String? {
+        var s = raw.trim().lowercase()
+        if (s.isEmpty()) return null
+        s = s.removePrefix("https://").removePrefix("http://")
+        s = s.substringBefore('/').substringBefore('?').substringBefore('#')
+        s = s.removePrefix("www.")
+        s = s.trim('.')
+        if (!s.contains('.') || s.contains(' ') ) return null
+        if (!Regex("^[a-z0-9.-]+$").matches(s)) return null
+        return s
+    }
+
+    fun addUserBlockedDomain(context: Context, raw: String): String? {
+        val domain = normalizeDomain(raw) ?: return null
+        val cur = getUserBlockedDomains(context).toMutableSet()
+        cur.add(domain)
+        prefs(context).edit().putStringSet(KEY_USER_BLOCKED_DOMAINS, cur).apply()
+        applyChromePolicies(context)
+        return domain
+    }
+
     fun applyChromePolicies(context: Context) {
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
             ?: return
         if (!dpm.isDeviceOwnerApp(context.packageName)) return
         val admin = DumbphoneDeviceAdminReceiver.getComponentName(context)
 
+        val allDomains = (BLOCKED_DOMAINS + getUserBlockedDomains(context)).distinct()
         // Chrome URLBlocklist accepts bare domains only: no scheme, no wildcards, no path.
         // A bare domain already matches all subdomains over both HTTP and HTTPS.
         val restrictions = Bundle().apply {
-            putStringArray("URLBlocklist", BLOCKED_DOMAINS.toTypedArray())
+            putStringArray("URLBlocklist", allDomains.toTypedArray())
             // Chrome managed policies: no NTP feed suggestions, block notifications,
             // enforce Google SafeSearch and YouTube restricted mode.
             putBoolean("NTPContentSuggestionsEnabled", false)

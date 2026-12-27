@@ -56,6 +56,7 @@ class DumbphoneApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         try { ChromePolicyManager.applyChromePolicies(applicationContext) } catch (_: Exception) {}
+        try { UsagePromptWorker.schedule(applicationContext) } catch (_: Exception) {}
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         try {
             cm?.registerDefaultNetworkCallback(networkCallback)

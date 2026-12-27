@@ -52,6 +52,7 @@ class DumbphoneDeviceAdminReceiver : DeviceAdminReceiver() {
             } catch (_: Exception) {}
 
             applyUserRestrictions(context, dpm, admin)
+            applyPostEnrollmentLockRequirement(dpm, admin)
             ChromePolicyManager.applyChromePolicies(context)
 
             // Defer the app-denylist sweep: running it synchronously here ANR'd the setup
@@ -63,6 +64,19 @@ class DumbphoneDeviceAdminReceiver : DeviceAdminReceiver() {
             HostsSyncWorker.schedule(context)
             HostsSyncWorker.syncNow(context)
             DnsFailoverWorker.schedule(context)
+        }
+
+        /**
+         * Enforce a lock screen right after enrollment (post-installment).
+         * QR provisioning must skip encryption at setup time or Android 10 devices refuse
+         * QR enrollment entirely, so we enforce the lock screen via the device owner here.
+         * A PIN satisfies this and also triggers device encryption on Android 10+.
+         */
+        fun applyPostEnrollmentLockRequirement(dpm: DevicePolicyManager, admin: ComponentName) {
+            try {
+                dpm.setPasswordQuality(admin, DevicePolicyManager.PASSWORD_QUALITY_NUMERIC)
+                dpm.setPasswordMinimumLength(admin, 6)
+            } catch (_: Exception) {}
         }
 
         /** Re-assert the full user-restriction set. */

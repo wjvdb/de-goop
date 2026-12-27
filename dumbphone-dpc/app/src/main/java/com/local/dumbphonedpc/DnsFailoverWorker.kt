@@ -36,6 +36,10 @@ class DnsFailoverWorker(appContext: Context, params: WorkerParameters) :
             if (dpm != null && dpm.isDeviceOwnerApp(applicationContext.packageName)) {
                 val admin = DumbphoneDeviceAdminReceiver.getComponentName(applicationContext)
                 ChromePolicyManager.applyChromePolicies(applicationContext)
+                // Re-assert the user restrictions: if an install left DISALLOW_INSTALL_UNKNOWN_SOURCES
+                // lifted (e.g. process killed mid-install before the result receiver restored it),
+                // this periodic sweep brings the restriction back.
+                DumbphoneDeviceAdminReceiver.applyUserRestrictions(applicationContext, dpm, admin)
                 AppBlocklist.enforceAllInstalled(applicationContext, dpm, admin)
             }
         } catch (_: Exception) {}

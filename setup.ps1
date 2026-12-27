@@ -92,16 +92,19 @@ $BT = "$DeGoopHome\android-sdk\build-tools\34.0.0"
 if ($env:ANDROID_HOME -and (Test-Path "$env:ANDROID_HOME\build-tools")) {
     $BT = Get-ChildItem "$env:ANDROID_HOME\build-tools" | Sort-Object Name -Descending | Select-Object -First 1 | ForEach-Object { $_.FullName }
 }
+# Unique temp paths (never predictable, never shared)
+$TempId = [guid]::NewGuid().ToString("N")
+$Zip = Join-Path $env:TEMP "degoop-$TempId-build-tools.zip"
+$Extract = Join-Path $env:TEMP "degoop-$TempId-bt"
+$Aligned = Join-Path $env:TEMP "degoop-$TempId-aligned.apk"
 if (-not (Test-Path "$BT\apksigner.bat")) {
     Log "Downloading Android build-tools 34.0.0 (Windows)..."
-    $zip = "$env:TEMP\degoop-build-tools.zip"
-    Invoke-WebRequest -UseBasicParsing "https://dl.google.com/android/repository/build-tools_r34-windows.zip" -OutFile $zip
-    $extract = "$env:TEMP\degoop-bt"
-    if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
-    Expand-Archive $zip -DestinationPath $extract
+    Invoke-WebRequest -UseBasicParsing "https://dl.google.com/android/repository/build-tools_r34-windows.zip" -OutFile $Zip
+    Expand-Archive $Zip -DestinationPath $Extract
     New-Item -ItemType Directory -Force -Path (Split-Path $BT) | Out-Null
-    $inner = Get-ChildItem $extract -Directory | Select-Object -First 1
-    if ($inner) { Move-Item $inner.FullName $BT -Force } else { Move-Item $extract $BT -Force }
+    $inner = Get-ChildItem $Extract -Directory | Select-Object -First 1
+    if ($inner) { Move-Item $inner.FullName $BT -Force } else { Move-Item $Extract $BT -Force }
+    Remove-Item $Zip -Force -ErrorAction SilentlyContinue
 }
 
 # --- Signing key (auto-generated on first run) ---
@@ -119,10 +122,16 @@ if (-not (Test-Path $Keystore) -or -not (Test-Path $Props)) {
             -dname "CN=de-goop Local MDM, OU=Personal, O=de-goop" 2>&1 | Out-Null
         $keytoolCode = $LASTEXITCODE
         if ($keytoolCode -ne 0) { Fail "keytool failed with exit code $keytoolCode" }
-        & keytool -list -keystore $Keystore -storepass $pass 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) { Fail "Generated keystore could not be opened with its password; delete $Keystore and $Props and re-run." }
     } finally { $ErrorActionPreference = $prev }
     Set-Content -Encoding ASCII $Props "storepass=$pass`nkeypass=$pass"
+    # ACL tightening: owner-only access for keystore and properties.
+    # icacls is a native command — it does not throw, so check $LASTEXITCODE.
+    $icaclsFail = $false
+    $out = & icacls $Keystore /inheritance:r /grant:r "$env:USERNAME:F" /T 2>&1
+    if ($LASTEXITCODE -ne 0) { $icaclsFail = $true; Log "WARNING: icacls failed for keystore (exit $LASTEXITCODE): $out" }
+    $out = & icacls $Props /inheritance:r /grant:r "$env:USERNAME:F" /T 2>&1
+    if ($LASTEXITCODE -ne 0) { $icaclsFail = $true; Log "WARNING: icacls failed for props (exit $LASTEXITCODE): $out" }
+    if ($icaclsFail) { Fail "ACL tightening failed for the signing key — fix permissions before using it." }
     Log "Key created: $Keystore (keep it safe - it signs all future updates)"
 }
 $propLines = Get-Content $Props
@@ -134,19 +143,57 @@ if ([string]::IsNullOrEmpty($storepass) -or [string]::IsNullOrEmpty($keypass)) {
 
 # --- Download prebuilt unsigned app + server if missing ---
 $BaseUrl = "https://github.com/wjvdb/de-goop/releases/latest/download"
+
+function Get-ExpectedDigest($assetName) {
+    try {
+        $release = Invoke-RestMethod -UseBasicParsing -Method Get -Uri "https://api.github.com/repos/wjvdb/de-goop/releases/latest" -Headers @{ "Accept" = "application/vnd.github+json"; "User-Agent" = "de-goop-setup" }
+        foreach ($a in $release.assets) {
+            if ($a.name -eq $assetName -and $a.digest -like "sha256:*") {
+                return ($a.digest -replace "^sha256:", "").ToLower()
+            }
+        }
+    } catch { }
+    return $null
+}
+
+function Verify-FileSha256($path, $expected, $label) {
+    if ([string]::IsNullOrEmpty($expected)) {
+        if ($env:DEGOOP_SKIP_VERIFY -eq '1') {
+            Log "WARNING: DEGOOP_SKIP_VERIFY=1 - skipping verification of $label. Do not trust an unverified download."
+            return
+        }
+        Fail "Could not read expected SHA-256 for $label from the GitHub release. Aborting; do not install unverified files. (Set DEGOOP_SKIP_VERIFY=1 for offline use.)"
+    }
+    $actual = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLower()
+    if ($actual -ne $expected.ToLower()) {
+        Fail "SHA-256 mismatch for $label (expected $expected, got $actual). Aborting; do not run unverified downloads."
+    }
+    Log "SHA-256 verified for $label"
+}
+
 if (-not (Test-Path "$DeGoopHome\dumbphone-dpc-unsigned.apk")) {
     Invoke-WebRequest -UseBasicParsing "$BaseUrl/dumbphone-dpc-unsigned.apk" -OutFile "$DeGoopHome\dumbphone-dpc-unsigned.apk"
 }
 if (-not (Test-Path "$DeGoopHome\server.py")) {
     Invoke-WebRequest -UseBasicParsing "$BaseUrl/server.py" -OutFile "$DeGoopHome\server.py"
 }
+Verify-FileSha256 "$DeGoopHome\dumbphone-dpc-unsigned.apk" (Get-ExpectedDigest "dumbphone-dpc-unsigned.apk") "dumbphone-dpc-unsigned.apk"
+Verify-FileSha256 "$DeGoopHome\server.py" (Get-ExpectedDigest "server.py") "server.py"
 
 # --- Sign ---
 Log "Signing dumbphone-dpc.apk..."
-& "$BT\zipalign.exe" -f -p 4 "$DeGoopHome\dumbphone-dpc-unsigned.apk" "$env:TEMP\degoop-aligned.apk"
-& "$BT\apksigner.bat" sign --ks $Keystore --ks-key-alias degoop-key `
-    --ks-pass "pass:$storepass" --key-pass "pass:$keypass" `
-    --out "$DeGoopHome\dumbphone-dpc.apk" "$env:TEMP\degoop-aligned.apk"
+& "$BT\zipalign.exe" -f -p 4 "$DeGoopHome\dumbphone-dpc-unsigned.apk" $Aligned
+$env:DEGOOP_STOREPASS = $storepass
+$env:DEGOOP_KEYPASS = $keypass
+try {
+    & "$BT\apksigner.bat" sign --ks $Keystore --ks-key-alias degoop-key `
+        --ks-pass "env:DEGOOP_STOREPASS" --key-pass "env:DEGOOP_KEYPASS" `
+        --out "$DeGoopHome\dumbphone-dpc.apk" $Aligned
+} finally {
+    Remove-Item Env:DEGOOP_STOREPASS -ErrorAction SilentlyContinue
+    Remove-Item Env:DEGOOP_KEYPASS -ErrorAction SilentlyContinue
+    Remove-Item $Aligned -Force -ErrorAction SilentlyContinue
+}
 if ($LASTEXITCODE -ne 0) { Fail "apksigner failed" }
 
 # --- Start server ---
