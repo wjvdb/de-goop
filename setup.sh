@@ -246,13 +246,26 @@ verify_file() {
   if [[ -z "$expected" ]]; then
     fail "Could not read expected SHA-256 for $label from the GitHub release. Aborting; do not run unverified downloads. (Set DEGOOP_SKIP_VERIFY=1 for offline use.)"
   fi
-  if command -v sha256sum >/dev/null 2>&1; then
-    actual=$(sha256sum "$path" | awk '{print $1}')
-  else
-    actual=$(shasum -a 256 "$path" | awk '{print $1}')
-  fi
+  compute_hash() {
+    if command -v sha256sum >/dev/null 2>&1; then
+      sha256sum "$1" | awk '{print $1}'
+    else
+      shasum -a 256 "$1" | awk '{print $1}'
+    fi
+  }
+  actual=$(compute_hash "$path")
   if [[ "$actual" != "$expected" ]]; then
-    fail "SHA-256 mismatch for $label (expected $expected, got $actual). Aborting — do not run unverified downloads."
+    log "Stale or corrupted $label (expected $expected, got $actual); re-downloading from latest release..."
+    rm -f "$path"
+    if ! curl -fL "$BASE_URL/$label" -o "$path"; then
+      rm -f "$path"
+      fail "Could not re-download $label from the latest release. Aborting."
+    fi
+    actual=$(compute_hash "$path")
+    if [[ "$actual" != "$expected" ]]; then
+      rm -f "$path"
+      fail "SHA-256 mismatch for $label after re-download (expected $expected, got $actual). Aborting — do not run unverified downloads."
+    fi
   fi
   log "SHA-256 verified for $label"
 }

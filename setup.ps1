@@ -166,7 +166,19 @@ function Verify-FileSha256($path, $expected, $label) {
     }
     $actual = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLower()
     if ($actual -ne $expected.ToLower()) {
-        Fail "SHA-256 mismatch for $label (expected $expected, got $actual). Aborting; do not run unverified downloads."
+        Log "Stale or corrupted $label (expected $expected, got $actual); re-downloading from latest release..."
+        Remove-Item $path -Force -ErrorAction SilentlyContinue
+        try {
+            Invoke-WebRequest -UseBasicParsing "$BaseUrl/$label" -OutFile $path
+        } catch {
+            Remove-Item $path -Force -ErrorAction SilentlyContinue
+            Fail "Could not re-download $label from the latest release. Aborting."
+        }
+        $actual = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLower()
+        if ($actual -ne $expected.ToLower()) {
+            Remove-Item $path -Force -ErrorAction SilentlyContinue
+            Fail "SHA-256 mismatch for $label after re-download (expected $expected, got $actual). Aborting; do not run unverified downloads."
+        }
     }
     Log "SHA-256 verified for $label"
 }
