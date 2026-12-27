@@ -18,6 +18,17 @@ No overpriced brick phone. No monthly subscription. No "Ignore limit for 15 minu
 
 ---
 
+## Preview
+
+<p align="center">
+  <img src="docs/app-screenshot.jpg" alt="de-goop on the phone" height="620" />
+  <img src="docs/server-screenshot.jpg" alt="de-goop provisioning server" height="620" />
+</p>
+
+<p align="center"><sub>On the left: the on-device admin app. On the right: the local provisioning dashboard that generates the QR.</sub></p>
+
+---
+
 ## Why not just buy a dumbphone (or install an app blocker)?
 
 Buying a dedicated dumbphone usually means paying extra to lose good cameras, maps, banking, and group chats. Installing a regular screen-time app or minimalist launcher usually lasts three days—until boredom wins and you turn it off in Settings.
