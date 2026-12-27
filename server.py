@@ -2061,7 +2061,7 @@ def render_index_html(
     </div>
 
     <details class="wizard">
-      <summary><span>Wizard details</span><span class="toggle"></span></summary>
+      <summary><span>Wizard (𓁹 𓁹) details</span><span class="toggle"></span></summary>
       <div class="wizard-body">
         <div class="w-block">
           <div class="w-label">Network / QR options</div>
@@ -2293,8 +2293,11 @@ class ProvisioningHandler(BaseHTTPRequestHandler):
 
         if path == "/":
             hosts_stats = count_hosts_entries()
+            host = params["host"]
+            if not host:
+                host = next((ip for ip in candidates if ip != "127.0.0.1"), "")
             body = render_index_html(
-                selected_host=params["host"],
+                selected_host=host,
                 candidate_ips=candidates,
                 meta=meta,
                 hosts_stats=hosts_stats,
