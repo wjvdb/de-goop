@@ -20,6 +20,8 @@ No overpriced brick phone. No monthly subscription. No "Ignore limit for 15 minu
 
 ## Quick Start
 
+> **Fastest option (no computer needed):** Open the **[QR provisioning page](https://wjvdb.github.io/de-goop/)**, factory-reset your phone, tap the Welcome title **6 times**, and scan the QR code. It downloads the pre-signed `dumbphone-dpc.apk` from the latest GitHub release. *(Prefer to sign the app with your own key? Follow the self-hosted steps below.)*
+
 > **Heads up:** Android only allows Device Owner setup on a freshly wiped phone, so you will need to **factory-reset** the device during setup. Back up anything you care about first! *(And yes—that friction is exactly what keeps you from undoing it at midnight.)*
 
 ### Prerequisites

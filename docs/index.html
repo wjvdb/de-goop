@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
+  <title>de-goop / provisioning</title>
+  <style>
+    :root {
+      --bg: #F9F7EF;
+      --paper: #FFFDF8;
+      --ink: #1A1D1B;
+      --muted: #5F6763;
+      --line: #1A1D1B;
+      --hairline: 1px solid #1A1D1B;
+      --ok: #2F5E4E;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Helvetica Neue", Inter, "DM Sans", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    body::before {
+      content: "";
+      position: fixed; inset: 0; pointer-events: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
+      opacity: .5;
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px 48px; position: relative; }
+    .topbar {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
+      padding: 14px 0; border-bottom: var(--hairline);
+      font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted);
+    }
+    .masthead {
+      display: grid; grid-template-columns: 1.4fr 1fr; border-bottom: var(--hairline);
+    }
+    .masthead .title-block { padding: 28px 28px 28px 0; border-right: var(--hairline); }
+    .masthead .meta-block { padding: 28px 0 28px 28px; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; }
+    .eyebrow { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin: 0 0 14px; }
+    h1 {
+      margin: 0; font-size: clamp(2.4rem, 6vw, 4.8rem); line-height: 0.92;
+      font-weight: 500; letter-spacing: -0.04em; text-transform: uppercase;
+    }
+    .lede { margin: 0; font-size: 14px; line-height: 1.7; color: var(--muted); max-width: 34ch; }
+    .badge { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; }
+    .badge.ok { color: var(--ok); }
+    .grid {
+      display: grid; grid-template-columns: minmax(280px, 420px) 1fr;
+      border-bottom: var(--hairline);
+    }
+    .qr-col { padding: 28px 28px 28px 0; border-right: var(--hairline); }
+    .steps-col { padding: 28px 0 28px 28px; }
+    .qr-box {
+      background: #fff; border: var(--hairline); padding: 18px;
+      display: flex; justify-content: center; align-items: center;
+    }
+    .qr-box img { width: 100%; max-width: 340px; height: auto; display: block; }
+    .qr-note {
+      margin-top: 14px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;
+      color: var(--muted); line-height: 1.8;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.92em; color: var(--ink); word-break: break-all;
+    }
+    .section-label {
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted);
+      margin: 0 0 20px; padding-bottom: 12px; border-bottom: var(--hairline);
+    }
+    ol.steps { list-style: none; margin: 0; padding: 0; }
+    ol.steps li {
+      display: grid; grid-template-columns: 42px 1fr; gap: 16px;
+      padding: 18px 0; border-bottom: 1px solid rgba(26,29,27,0.25); align-items: start;
+    }
+    ol.steps li:last-child { border-bottom: none; padding-bottom: 0; }
+    .num { font-size: 11px; letter-spacing: 0.1em; color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 3px; }
+    .step-title { display: block; font-size: 14px; font-weight: 600; letter-spacing: 0.01em; margin-bottom: 4px; color: var(--ink); }
+    .step-body { font-size: 14px; line-height: 1.75; color: #3E4542; max-width: 46ch; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 18px; }
+    a.btn {
+      background: none; border: none; padding: 0; margin: 0; cursor: pointer;
+      font: inherit; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--muted); text-decoration: none; border-bottom: 1px solid transparent;
+    }
+    a.btn:hover { color: var(--ink); border-bottom-color: var(--ink); }
+    @media (max-width: 860px) {
+      .masthead, .grid { grid-template-columns: 1fr; }
+      .masthead .title-block, .qr-col { border-right: none; border-bottom: var(--hairline); padding-right: 0; padding-bottom: 24px; }
+      .masthead .meta-block, .steps-col { padding-left: 0; padding-top: 24px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <span>de-goop / provisioning</span>
+      <span>github release</span>
+    </div>
+
+    <div class="masthead">
+      <div class="title-block">
+        <p class="eyebrow">Device owner setup</p>
+        <h1>Lock the<br/>phone.</h1>
+      </div>
+      <div class="meta-block">
+        <span class="badge ok">DPC v1.20.22 · 6.29 MB</span>
+        <p class="lede">Scan the QR on a factory-reset welcome screen to enroll de-goop as Device Owner.</p>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="qr-col">
+        <p class="section-label"><span>01 / Enrollment QR</span><span>Scan</span></p>
+        <div class="qr-box">
+          <img src="qr.svg" alt="Android MDM Provisioning QR Code" />
+        </div>
+        <div class="qr-note">DPC source<br/><code>https://github.com/wjvdb/de-goop/releases/latest/download/dumbphone-dpc.apk</code></div>
+        <div class="actions">
+          <a class="btn" href="https://github.com/wjvdb/de-goop/releases/latest/download/dumbphone-dpc.apk">Download APK</a>
+          <a class="btn" href="qr.png" download="provisioning-qr.png">Save QR PNG</a>
+        </div>
+      </div>
+
+      <div class="steps-col">
+        <p class="section-label"><span>02 / Setup</span><span>4 steps</span></p>
+        <ol class="steps">
+          <li>
+            <span class="num">01</span>
+            <div><span class="step-title">Factory reset</span><div class="step-body">Start at the initial <strong>Welcome</strong> screen. QR enrollment only works before setup completes.</div></div>
+          </li>
+          <li>
+            <span class="num">02</span>
+            <div><span class="step-title">Open QR setup</span><div class="step-body">Tap any blank area around the Welcome title <strong>6 times</strong> quickly. The QR setup camera opens.</div></div>
+          </li>
+          <li>
+            <span class="num">03</span>
+            <div><span class="step-title">Connect Wi-Fi</span><div class="step-body">Join any Wi-Fi network with internet access so the phone can download the app.</div></div>
+          </li>
+          <li>
+            <span class="num">04</span>
+            <div><span class="step-title">Scan &amp; enroll</span><div class="step-body">Scan the QR. Android downloads the DPC, activates Device Owner, and opens de-goop.</div></div>
+          </li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
