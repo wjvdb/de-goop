@@ -28,7 +28,7 @@ You need **Python 3** and a **JDK (Java 17+)**. Don't have them? No worries—th
 
 ### 1. Run the setup script on your computer
 
-**macOS / Linux:**
+**macOS / Linux (terminal):**
 ```bash
 curl -LO https://github.com/wjvdb/de-goop/releases/latest/download/setup.sh
 chmod +x setup.sh && ./setup.sh
