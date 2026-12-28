@@ -18,38 +18,6 @@ No overpriced brick phone. No monthly subscription. No "Ignore limit for 15 minu
 
 ---
 
-## Preview
-
-<p align="center">
-  <img src="docs/app-screenshot.jpg" alt="de-goop on the phone" height="620" />
-  <img src="docs/server-screenshot.jpg" alt="de-goop provisioning server" height="620" />
-</p>
-
-<p align="center"><sub>On the left: the on-device admin app. On the right: the local provisioning dashboard that generates the QR.</sub></p>
-
----
-
-## Why not just buy a dumbphone (or install an app blocker)?
-
-Buying a dedicated dumbphone usually means paying extra to lose good cameras, maps, banking, and group chats. Installing a regular screen-time app or minimalist launcher usually lasts three days—until boredom wins and you turn it off in Settings.
-
-**`de-goop` takes the middle road:** you keep the hardware and the essential tools you actually need, and strip out the distraction "goop" at the **system level**.
-
-Android ships with enterprise management (MDM) built right in—the same lock-down tools companies use on work phones. With `de-goop`, **you** are the IT admin, running a lightweight local server on your own machine. No root, no custom ROM, no cloud account, and no third party peeking at your phone.
-
----
-
-## What you get
-
-- **Real enforcement, not willpower** — Device Owner mode locks down an app denylist so distracting apps can't just creep back on during a weak moment.
-- **Local DNS VPN + VPN-off mode** — Filter distractions locally at the network level, with a VPN-off mode when you need it.
-- **Chrome URL blocking & network-wide DNS filtering** — Chrome enforces a managed `URLBlocklist` while the local DNS VPN filters hosts across the phone.
-- **Silent app installs from your own server** — Push only the apps you approve straight from your computer (HTTP server on port `4466`).
-- **100% yours & self-hosted** — Your signing key is generated locally on your computer. Signing keys, APKs, and downloaded blocklists stay out of git.
-- **Works everywhere** — Setup runs on macOS, Linux, and Windows.
-
----
-
 ## Quick Start
 
 > **Heads up:** Android only allows Device Owner setup on a freshly wiped phone, so you will need to **factory-reset** the device during setup. Back up anything you care about first! *(And yes—that friction is exactly what keeps you from undoing it at midnight.)*
@@ -102,6 +70,39 @@ if ($LASTEXITCODE -eq 0) { adb shell dpm set-device-owner com.local.dumbphonedpc
 ```
 
 `$HOME/de-goop-mdm/dumbphone-dpc.apk` is the signed APK produced by the setup script. Once Device Owner is set, `DISALLOW_DEBUGGING_FEATURES` locks adb out by design.
+
+
+---
+
+## Preview
+
+<p align="center">
+  <img src="docs/app-screenshot.jpg" alt="de-goop on the phone" height="620" />
+  <img src="docs/server-screenshot.jpg" alt="de-goop provisioning server" height="620" />
+</p>
+
+<p align="center"><sub>On the left: the on-device admin app. On the right: the local provisioning dashboard that generates the QR.</sub></p>
+
+---
+
+## Why not just buy a dumbphone (or install an app blocker)?
+
+Buying a dedicated dumbphone usually means paying extra to lose good cameras, maps, banking, and group chats. Installing a regular screen-time app or minimalist launcher usually lasts three days—until boredom wins and you turn it off in Settings.
+
+**`de-goop` takes the middle road:** you keep the hardware and the essential tools you actually need, and strip out the distraction "goop" at the **system level**.
+
+Android ships with enterprise management (MDM) built right in—the same lock-down tools companies use on work phones. With `de-goop`, **you** are the IT admin, running a lightweight local server on your own machine. No root, no custom ROM, no cloud account, and no third party peeking at your phone.
+
+---
+
+## What you get
+
+- **Real enforcement, not willpower** — Device Owner mode locks down an app denylist so distracting apps can't just creep back on during a weak moment.
+- **Local DNS VPN + VPN-off mode** — Filter distractions locally at the network level, with a VPN-off mode when you need it.
+- **Chrome URL blocking & network-wide DNS filtering** — Chrome enforces a managed `URLBlocklist` while the local DNS VPN filters hosts across the phone.
+- **Silent app installs from your own server** — Push only the apps you approve straight from your computer (HTTP server on port `4466`).
+- **100% yours & self-hosted** — Your signing key is generated locally on your computer. Signing keys, APKs, and downloaded blocklists stay out of git.
+- **Works everywhere** — Setup runs on macOS, Linux, and Windows.
 
 ---
 
