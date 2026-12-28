@@ -218,7 +218,8 @@ object AppBlocklist {
 
         // Tor Browser + Tor Browser Alpha
         "org.torproject.torbrowser",
-        "org.torproject.torbrowser_alpha"
+        "org.torproject.torbrowser_alpha",
+        "com.ornet.torbrowser"
     )
 
     fun getUserBlockedPackages(context: Context): Set<String> {
