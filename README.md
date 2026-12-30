@@ -20,15 +20,41 @@ No overpriced brick phone. No monthly subscription. No "Ignore limit for 15 minu
 
 ## Quick Start
 
- **Fastest option (no computer needed):** Open the **[QR provisioning page](https://wjvdb.github.io/de-goop/)**. *(Prefer to sign the app with your own key? Follow the self-hosted steps below.)*
+> **Heads-up: localhosting is unstable from January 1, 2027 and deprecated from March 1, 2027.**
+> The self-hosted localhost provisioning server (`setup.sh` / `setup.ps1` on port `4466`)
+> stops being maintained from that date — enroll with **ADB** (below) or the **QR provisioning
+> page** instead. Back up anything you care about first.
 
-> **Heads up:** Android only allows Device Owner setup on a freshly wiped phone, so you will need to **factory-reset** the device during setup. Back up anything you care about first! *(And yes—that friction is exactly what keeps you from undoing it at midnight.)*
+**Fastest option (no computer needed):** Open the **[QR provisioning page](https://wjvdb.github.io/de-goop/)**. *(Self-hosted localhost setup is deprecated from March 1, 2027 — see below.)*
 
-### Prerequisites
+> **Heads up:** QR enrollment only works on a freshly wiped phone — you will need to **factory-reset** the device during setup. The ADB path below does **not** require a factory reset.
+
+### 1. Enroll with ADB (recommended)
+
+If USB debugging is enabled and **no Google/Samsung account is signed in** on the phone (Settings → Accounts must be empty), you can enroll with adb instead of factory-resetting:
+
+**macOS / Linux:**
+```bash
+adb install -r "$HOME/de-goop-mdm/dumbphone-dpc.apk" && adb shell dpm set-device-owner com.local.dumbphonedpc/.DumbphoneDeviceAdminReceiver
+```
+
+**Windows (PowerShell):**
+```powershell
+adb install -r "$env:USERPROFILE\de-goop-mdm\dumbphone-dpc.apk"
+if ($LASTEXITCODE -eq 0) { adb shell dpm set-device-owner com.local.dumbphonedpc/.DumbphoneDeviceAdminReceiver }
+```
+
+`$HOME/de-goop-mdm/dumbphone-dpc.apk` is the signed APK produced by the setup script — or download the latest from the [release page](https://github.com/wjvdb/de-goop/releases/latest). Once Device Owner is set, `DISALLOW_DEBUGGING_FEATURES` locks adb out by design.
+
+### 2. Self-hosted setup (deprecated from March 1, 2027)
+
+*Unstable from January 1, 2027. Kept for users who still need an unreleased, locally signed build — not the recommended path going forward.*
+
+**Prerequisites**
 
 You need **Python 3** and a **JDK (Java 17+)**. Don't have them? No worries—the setup script checks for both and offers to install them automatically (via Homebrew on macOS, your package manager on Linux, or `winget` on Windows), or prints manual commands if you prefer.
 
-### 1. Run the setup script on your computer
+**Run the setup script on your computer**
 
 **macOS / Linux (terminal):**
 ```bash
@@ -48,30 +74,13 @@ The script automatically:
 3. Starts the local provisioning server on port `4466`
 4. Opens your browser with a provisioning **QR code**
 
-### 2. Provision your Android phone
+**Provision your Android phone**
 
 1. **Factory-reset** your phone.
 2. On the very first **Welcome** screen, **tap the welcome title 6 times** to unlock QR provisioning.
 3. **Scan the QR code** in your browser—and let `de-goop` take it from there.
 
 For day-to-day management, configuring blocklists, and troubleshooting, head to **[guide.md](guide.md)**.
-
-### Skip the QR / factory reset (ADB)
-
-If USB debugging is enabled and **no Google/Samsung account is signed in** on the phone (Settings → Accounts must be empty), you can enroll with adb instead of factory-resetting:
-
-**macOS / Linux:**
-```bash
-adb install -r "$HOME/de-goop-mdm/dumbphone-dpc.apk" && adb shell dpm set-device-owner com.local.dumbphonedpc/.DumbphoneDeviceAdminReceiver
-```
-
-**Windows (PowerShell):**
-```powershell
-adb install -r "$env:USERPROFILE\de-goop-mdm\dumbphone-dpc.apk"
-if ($LASTEXITCODE -eq 0) { adb shell dpm set-device-owner com.local.dumbphonedpc/.DumbphoneDeviceAdminReceiver }
-```
-
-`$HOME/de-goop-mdm/dumbphone-dpc.apk` is the signed APK produced by the setup script. Once Device Owner is set, `DISALLOW_DEBUGGING_FEATURES` locks adb out by design.
 
 ---
 
