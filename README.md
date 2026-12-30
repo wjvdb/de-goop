@@ -102,6 +102,7 @@ Android ships with enterprise management (MDM) built right in—the same lock-do
 - **Local DNS VPN + VPN-off mode** — Filter distractions locally at the network level, with a VPN-off mode when you need it.
 - **Chrome URL blocking & network-wide DNS filtering** — Chrome enforces a managed `URLBlocklist` while the local DNS VPN filters hosts across the phone.
 - **Silent app installs from your own server** — Push only the apps you approve straight from your computer (HTTP server on port `4466`).
+- **Self-update from GitHub releases** — The app can check the latest release and update in place via the Updates tab.
 - **100% yours & self-hosted** — Your signing key is generated locally on your computer. Signing keys, APKs, and downloaded blocklists stay out of git.
 - **Works everywhere** — Setup runs on macOS, Linux, and Windows.
 

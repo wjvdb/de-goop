@@ -97,6 +97,10 @@ class AppManagerActivity : AppCompatActivity() {
     private var blocksApps: List<Pair<String, String>>? = null
     private var loadingJob: Job? = null
     private var dotsJob: Job? = null
+    private var githubLatest: GitHubUpdate.Latest? = null
+    private var githubCheckJob: Job? = null
+    private var githubLoading = false
+    private var githubCheckFailed = false
 
     // SupervisorJob: a failing background coroutine (catalog fetch, tick)
     // must never cancel the scope or crash the whole process.
@@ -168,6 +172,7 @@ class AppManagerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         activeJob?.cancel()
+        githubCheckJob?.cancel()
         uninstallTick?.cancel()
         pleadJob?.cancel()
         inviteServer?.stop()
@@ -559,15 +564,17 @@ class AppManagerActivity : AppCompatActivity() {
     private fun switchMode(newMode: String) {
         loadingJob?.cancel()
         dotsJob?.cancel()
+        githubCheckJob?.cancel()
         mode = newMode
         updateTabUi()
         cachedApps = emptyList()
         when (mode) {
             "server" -> fetchCatalog()
             "updates" -> {
-                statusBanner.text = "Checking F-Droid for updates to installed apps..."
+                statusBanner.text = "Checking updates (F-Droid + GitHub)..."
                 renderApps()
                 checkFdroidUpdates()
+                checkGitHubUpdate()
             }
             "blocks" -> {
                 statusBanner.text = "Block apps you installed yourself. A watched app will prompt you after 30 minutes of screen time."
@@ -710,6 +717,11 @@ class AppManagerActivity : AppCompatActivity() {
 
     private fun renderApps() {
         listContainer.removeAllViews()
+        if (mode == "updates") {
+            listContainer.addView(renderGitHubCard(), LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) })
+        }
         if (cachedApps.isEmpty()) {
             val msg = when (mode) {
                 "server" -> "No apps loaded yet. Verify your PC IP/port (4466) and tap Refresh."
@@ -1071,6 +1083,134 @@ class AppManagerActivity : AppCompatActivity() {
                 renderApps()
             }
         }
+    }
+
+    private fun checkGitHubUpdate() {
+        githubCheckJob?.cancel()
+        githubCheckFailed = false
+        githubLoading = true
+        renderApps()
+        githubCheckJob = scope.launch {
+            val latest = GitHubUpdate.fetchLatest()
+            githubLoading = false
+            githubCheckFailed = latest == null
+            githubLatest = latest
+            renderApps()
+        }
+    }
+
+    private fun startGitHubUpdate() {
+        val latest = githubLatest ?: return
+        val currentCode = installedVersionCode(packageName)
+        if (currentCode != null && latest.versionCode <= currentCode) return
+        busyPackage = packageName
+        busyLabel = "Starting..."
+        statusBanner.text = "Updating de-goop to v${latest.versionName}..."
+        renderApps()
+        scope.launch {
+            try {
+                ApkInstaller.downloadAndInstall(
+                    context = applicationContext,
+                    packageName = packageName,
+                    files = listOf(InstallableApk("dumbphone-dpc.apk", latest.apkUrl, latest.sha256)),
+                    onProgress = { label ->
+                        busyLabel = label
+                        statusBanner.text = "de-goop: $label"
+                        renderApps()
+                    }
+                )
+                busyPackage = null
+                busyLabel = ""
+                statusBanner.text =
+                    "de-goop: committed to system installer — wait ~30s, a toast will confirm"
+                renderApps()
+            } catch (e: Exception) {
+                busyPackage = null
+                busyLabel = ""
+                statusBanner.text = "de-goop update failed: ${e.message}"
+                Toast.makeText(this@AppManagerActivity, statusBanner.text, Toast.LENGTH_LONG).show()
+                renderApps()
+            }
+        }
+    }
+
+    private fun renderGitHubCard(): LinearLayout {
+        val currentCode = installedVersionCode(packageName)
+        val currentName = installedVersionName(packageName)
+        val latest = githubLatest
+        val isBusy = busyPackage == packageName
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(themed("#FFFDF8", "#2C2620"))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+
+        val nameView = TextView(this).apply {
+            text = "de-goop (this app)"
+            textSize = 17f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(themed("#1A1D1B", "#F3EFE8"))
+        }
+
+        val pkgView = TextView(this).apply {
+            text = packageName
+            textSize = 12f
+            setTextColor(themed("#5F6763", "#C5BBAE"))
+            setPadding(0, dp(2), 0, dp(4))
+        }
+
+        val hasUpdate = latest != null && currentCode != null && latest.versionCode > currentCode
+        val updateLabel = latest?.versionName ?: ""
+
+        val verText = when {
+            githubLoading -> "Checking GitHub for updates..."
+            githubCheckFailed -> "Could not reach the GitHub release — tap Check to retry."
+            latest == null -> "Current: v$currentName ($currentCode)"
+            hasUpdate -> "Current: v$currentName ($currentCode)  →  Latest: v${latest.versionName} (${latest.versionCode})"
+            else -> "Up to date: v$currentName ($currentCode)"
+        }
+
+        val verView = TextView(this).apply {
+            text = verText
+            textSize = 12.5f
+            setTextColor(
+                themed(
+                    if (hasUpdate) "#B45309" else "#64748B",
+                    if (hasUpdate) "#FCD34D" else "#A4988B"
+                )
+            )
+            setPadding(0, dp(6), 0, dp(10))
+        }
+
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+        val btn = editorialButton("") {
+            when {
+                isBusy -> {}
+                githubLoading -> {}
+                githubCheckFailed -> checkGitHubUpdate()
+                latest == null -> checkGitHubUpdate()
+                hasUpdate -> startGitHubUpdate()
+            }
+        }.apply {
+            text = when {
+                isBusy -> busyLabel.ifBlank { "Working..." }
+                githubLoading -> "Checking..."
+                githubCheckFailed -> "Check"
+                latest == null -> "Check"
+                hasUpdate -> "Update to v$updateLabel"
+                else -> "Up to date"
+            }
+            isEnabled = !isBusy && !githubLoading && (githubCheckFailed || latest == null || hasUpdate)
+        }
+        btnRow.addView(btn)
+
+        card.addView(nameView)
+        card.addView(pkgView)
+        card.addView(verView)
+        card.addView(btnRow)
+        return card
     }
 
     private fun resolveFdroidPackage(app: ManagedApp): ManagedApp? {
