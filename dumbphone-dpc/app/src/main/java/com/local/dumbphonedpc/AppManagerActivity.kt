@@ -94,8 +94,9 @@ class AppManagerActivity : AppCompatActivity() {
     private var pleadShownForWindowEnd: Long = 0L
     private var blocklistScan: QrScanner? = null
     private var transferSession: BlocklistTransfer.ImportSession? = null
-    private var scanningInvite = false
     private var scannerStatusView: TextView? = null
+    private var scanOverlay: LinearLayout? = null
+    private var scanSurfaceView: android.view.SurfaceView? = null
     private lateinit var serverRow: LinearLayout
     private lateinit var fdroidRow: LinearLayout
     private lateinit var updatesRow: LinearLayout
@@ -111,13 +112,16 @@ class AppManagerActivity : AppCompatActivity() {
     // must never cancel the scope or crash the whole process.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var activeJob: Job? = null
+    private var uiGeneration = 0
     private var busyPackage: String? = null
     private var busyLabel: String = ""
     private var cachedApps: List<ManagedApp> = emptyList()
     private var mode: String = "server"
     // Hidden-by-default debug/label texts in the header. Hold the title for
     // 3+ seconds to reveal them; hold again to hide.
+    private var batteryPromptDismissedThisSession = false
     private var detailsExpanded = false
+    private var dialogShownOnResume = false
     private val detailsHandler = Handler(Looper.getMainLooper())
     private val detailsToggleRunnable = Runnable { toggleDetails() }
 
@@ -172,9 +176,8 @@ class AppManagerActivity : AppCompatActivity() {
             if (granted && blocklistScan != null) {
                 blocklistScan?.start()
             } else {
-                blocklistScan?.stop()
-                blocklistScan = null
-                scanningInvite = false
+                hideScanOverlay()
+                transferSession = null
                 statusBanner.text = "Camera permission needed to import a blocklist — enable it in Settings."
                 renderInviteUi()
             }
@@ -183,12 +186,14 @@ class AppManagerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        dialogShownOnResume = false
         if (::lockDnsBtn.isInitialized) updateDnsUi(lockDnsBtn, softLockBtn)
         updateUninstallUi()
         if (cachedApps.isNotEmpty()) {
             renderApps()
         }
         maybePromptOverLimitApps()
+        maybePromptBatteryExemption()
     }
 
     override fun onDestroy() {
@@ -196,6 +201,8 @@ class AppManagerActivity : AppCompatActivity() {
         githubCheckJob?.cancel()
         uninstallTick?.cancel()
         pleadJob?.cancel()
+        hideScanOverlay()
+        transferSession = null
         try {
             unregisterReceiver(installResultReceiver)
         } catch (_: Exception) {}
@@ -225,7 +232,7 @@ class AppManagerActivity : AppCompatActivity() {
             letterSpacing = 0.08f
             isAllCaps = true
             setTextColor(themed("#1A1D1B", "#F3EFE8"))
-            setBackgroundColor(Color.TRANSPARENT)
+            setBackgroundColor(themed("#FFFDF8", "#2C2620"))
             setPadding(dp(6), dp(8), dp(6), dp(8))
             minWidth = 0
             setSingleLine(true)
@@ -348,7 +355,7 @@ class AppManagerActivity : AppCompatActivity() {
         val tabRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(10), 0, dp(10))
-            setBackgroundColor(themed("#F9F7EF", "#211D17"))
+            setBackgroundColor(themed("#FFFDF8", "#2C2620"))
         }
         serverTabBtn = editorialTabButton("Server") { switchMode("server") }
         fdroidTabBtn = editorialTabButton("F-Droid") { switchMode("fdroid") }
@@ -581,9 +588,13 @@ class AppManagerActivity : AppCompatActivity() {
         statusBanner.visibility = v
     }
 
+    private fun uiLive(gen: Int): Boolean = gen == uiGeneration
+
     private fun switchMode(newMode: String) {
+        uiGeneration++
         loadingJob?.cancel()
         dotsJob?.cancel()
+        activeJob?.cancel()
         githubCheckJob?.cancel()
         stopBlocklistScanOnly()
         mode = newMode
@@ -600,8 +611,10 @@ class AppManagerActivity : AppCompatActivity() {
             "blocks" -> {
                 statusBanner.text = "Block apps you installed yourself. A watched app will prompt you after 30 minutes of screen time."
                 showBlocksLoading()
+                val gen = uiGeneration
                 loadingJob = scope.launch {
                     val apps = withContext(Dispatchers.IO) { installedAppsForBlocking() }
+                    if (!uiLive(gen)) return@launch
                     blocksApps = apps
                     dotsJob?.cancel()
                     if (mode == "blocks") renderPersonalBlocks()
@@ -654,6 +667,7 @@ class AppManagerActivity : AppCompatActivity() {
         statusBanner.text = "Fetching $baseUrl/api/apps..."
 
         activeJob?.cancel()
+        val gen = uiGeneration
         activeJob = scope.launch {
             try {
                 val apps = withContext(Dispatchers.IO) {
@@ -693,10 +707,12 @@ class AppManagerActivity : AppCompatActivity() {
                         )
                     }
                 }
+                if (!uiLive(gen)) return@launch
                 cachedApps = apps
                 statusBanner.text = "${apps.size} app(s) available from $baseUrl"
                 renderApps()
             } catch (e: Exception) {
+                if (!uiLive(gen)) return@launch
                 statusBanner.text = "Could not reach $baseUrl (${e.message})"
                 renderApps()
             }
@@ -904,6 +920,7 @@ class AppManagerActivity : AppCompatActivity() {
         busyLabel = "Starting..."
         statusBanner.text = "Installing ${app.name}..."
         renderApps()
+        val gen = uiGeneration
 
         scope.launch {
             try {
@@ -926,8 +943,10 @@ class AppManagerActivity : AppCompatActivity() {
                     allowUnverified = allowUnverified,
                     onProgress = { label ->
                         busyLabel = label
-                        statusBanner.text = "${app.name}: $label"
-                        renderApps()
+                        if (uiLive(gen)) {
+                            statusBanner.text = "${app.name}: $label"
+                            renderApps()
+                        }
                     }
                 )
                 // commit() returned: the system installer now owns the session. For self-updates
@@ -935,15 +954,19 @@ class AppManagerActivity : AppCompatActivity() {
                 // success/failure arrives via InstallResultReceiver toast (and app restart).
                 busyPackage = null
                 busyLabel = ""
-                statusBanner.text =
-                    "${app.name}: committed to system installer — wait ~30s, a toast will confirm"
-                renderApps()
+                if (uiLive(gen)) {
+                    statusBanner.text =
+                        "${app.name}: committed to system installer — wait ~30s, a toast will confirm"
+                    renderApps()
+                }
             } catch (e: Exception) {
                 busyPackage = null
                 busyLabel = ""
-                statusBanner.text = "Failed ${app.name}: ${e.message}"
-                Toast.makeText(this@AppManagerActivity, statusBanner.text, Toast.LENGTH_LONG).show()
-                renderApps()
+                if (uiLive(gen)) {
+                    statusBanner.text = "Failed ${app.name}: ${e.message}"
+                    renderApps()
+                }
+                Toast.makeText(this@AppManagerActivity, "Failed ${app.name}: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -955,6 +978,7 @@ class AppManagerActivity : AppCompatActivity() {
             return
         }
         activeJob?.cancel()
+        val gen = uiGeneration
         statusBanner.text = "Searching F-Droid for \"$q\"..."
         activeJob = scope.launch {
             try {
@@ -998,11 +1022,12 @@ class AppManagerActivity : AppCompatActivity() {
                     }
                     out
                 }
-                val total = apps.size
+                if (!uiLive(gen)) return@launch
                 cachedApps = apps
                 statusBanner.text = "${apps.size} allowed result(s) shown (social/media results filtered out)."
                 renderApps()
             } catch (e: Exception) {
+                if (!uiLive(gen)) return@launch
                 statusBanner.text = "F-Droid search failed: ${e.message}"
                 renderApps()
             }
@@ -1040,6 +1065,7 @@ class AppManagerActivity : AppCompatActivity() {
 
     private fun checkFdroidUpdates() {
         activeJob?.cancel()
+        val gen = uiGeneration
         statusBanner.text = "Checking F-Droid for updates..."
         renderApps()
         activeJob = scope.launch {
@@ -1057,7 +1083,9 @@ class AppManagerActivity : AppCompatActivity() {
                         if (checked % 10 == 0) {
                             val c = checked
                             withContext(Dispatchers.Main) {
-                                statusBanner.text = "Checking F-Droid updates... ($c/${candidates.size})"
+                                if (uiLive(gen)) {
+                                    statusBanner.text = "Checking F-Droid updates... ($c/${candidates.size})"
+                                }
                             }
                         }
                         val installedCode = installedVersionCode(pkg) ?: continue
@@ -1092,6 +1120,7 @@ class AppManagerActivity : AppCompatActivity() {
                     }
                     updates.sortedBy { it.name.lowercase() }
                 }
+                if (!uiLive(gen)) return@launch
                 cachedApps = result
                 statusBanner.text = if (result.isEmpty()) {
                     "No F-Droid updates found for installed apps."
@@ -1100,6 +1129,7 @@ class AppManagerActivity : AppCompatActivity() {
                 }
                 renderApps()
             } catch (e: Exception) {
+                if (!uiLive(gen)) return@launch
                 statusBanner.text = "Update check failed: ${e.message}"
                 renderApps()
             }
@@ -1111,12 +1141,13 @@ class AppManagerActivity : AppCompatActivity() {
         githubCheckFailed = false
         githubLoading = true
         renderApps()
+        val gen = uiGeneration
         githubCheckJob = scope.launch {
             val latest = GitHubUpdate.fetchLatest()
             githubLoading = false
             githubCheckFailed = latest == null
             githubLatest = latest
-            renderApps()
+            if (uiLive(gen)) renderApps()
         }
     }
 
@@ -1128,6 +1159,7 @@ class AppManagerActivity : AppCompatActivity() {
         busyLabel = "Starting..."
         statusBanner.text = "Updating de-goop to v${latest.versionName}..."
         renderApps()
+        val gen = uiGeneration
         scope.launch {
             try {
                 ApkInstaller.downloadAndInstall(
@@ -1136,21 +1168,27 @@ class AppManagerActivity : AppCompatActivity() {
                     files = listOf(InstallableApk("dumbphone-dpc.apk", latest.apkUrl, latest.sha256)),
                     onProgress = { label ->
                         busyLabel = label
-                        statusBanner.text = "de-goop: $label"
-                        renderApps()
+                        if (uiLive(gen)) {
+                            statusBanner.text = "de-goop: $label"
+                            renderApps()
+                        }
                     }
                 )
                 busyPackage = null
                 busyLabel = ""
-                statusBanner.text =
-                    "de-goop: committed to system installer — wait ~30s, a toast will confirm"
-                renderApps()
+                if (uiLive(gen)) {
+                    statusBanner.text =
+                        "de-goop: committed to system installer — wait ~30s, a toast will confirm"
+                    renderApps()
+                }
             } catch (e: Exception) {
                 busyPackage = null
                 busyLabel = ""
-                statusBanner.text = "de-goop update failed: ${e.message}"
-                Toast.makeText(this@AppManagerActivity, statusBanner.text, Toast.LENGTH_LONG).show()
-                renderApps()
+                if (uiLive(gen)) {
+                    statusBanner.text = "de-goop update failed: ${e.message}"
+                    renderApps()
+                }
+                Toast.makeText(this@AppManagerActivity, "de-goop update failed: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1610,9 +1648,11 @@ class AppManagerActivity : AppCompatActivity() {
         if (mode == "blocks") renderPersonalBlocks()
     }
 
+    private fun promptEligible(): Boolean =
+        !isFinishing && !isDestroyed && pleadDialog?.isShowing != true && !dialogShownOnResume
+
     private fun maybePromptOverLimitApps() {
-        if (isFinishing || isDestroyed) return
-        if (pleadDialog?.isShowing == true) return
+        if (!promptEligible()) return
         if (!UsageLimitManager.hasUsageAccess(this)) return
         val pkg = UsageLimitManager.allOverLimitApps(this).firstOrNull() ?: return
         val label = try {
@@ -1620,7 +1660,29 @@ class AppManagerActivity : AppCompatActivity() {
             packageManager.getApplicationLabel(info).toString()
         } catch (_: Exception) { pkg }
         UsageLimitManager.markPrompted(this, pkg)
+        dialogShownOnResume = true
         confirmPermanentBlock(pkg, label, fromPrompt = true)
+    }
+
+    private fun maybePromptBatteryExemption() {
+        if (!promptEligible()) return
+        if (batteryPromptDismissedThisSession) return
+        val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager ?: return
+        if (pm.isIgnoringBatteryOptimizations(packageName)) return
+        dialogShownOnResume = true
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Allow unrestricted battery usage?")
+            .setMessage("de-goop keeps the DNS VPN and the blocking watchdog running in the background. Allow unrestricted battery usage so it isn't throttled by the OS.")
+            .setPositiveButton("Allow") { _, _ ->
+                try {
+                    startActivity(
+                        android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                            .setData(android.net.Uri.parse("package:$packageName"))
+                    )
+                } catch (_: Exception) {}
+            }
+            .setNegativeButton("Later") { _, _ -> batteryPromptDismissedThisSession = true }
+            .show()
     }
 
     private fun renderInviteUi() {
@@ -1702,44 +1764,20 @@ class AppManagerActivity : AppCompatActivity() {
             }
         }
 
-        if (scanningInvite) {
-            val surfaceView = android.view.SurfaceView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(240)).apply {
-                    bottomMargin = dp(12)
-                }
-            }
-            listContainer.addView(surfaceView)
-            surfaceView.post { startBlocklistScanSession(surfaceView) }
-            val stopBtn = editorialButton("Stop scanning") { stopBlocklistScan() }
-            listContainer.addView(stopBtn)
-            val statusText = TextView(this).apply {
-                text = "Scan the QR codes from the other phone to import your blocklist."
-                textSize = 11f
-                setTextColor(themed("#6A716D", "#A4988B"))
-                setPadding(0, dp(6), 0, 0)
-            }
-            listContainer.addView(statusText)
-            scannerStatusView = statusText
-        } else {
-            val importBtn = editorialButton("Scan QR to import your blocklist") { startBlocklistScan() }
-            listContainer.addView(importBtn)
-            listContainer.addView(TextView(this).apply {
-                text = "Importing adds entries only — anything already in your blocklist is kept."
-                textSize = 12f
-                setTextColor(themed("#6A716D", "#A4988B"))
-                setPadding(0, dp(8), 0, 0)
-            })
-        }
+        val importBtn = editorialButton("Scan QR to import your blocklist") { startBlocklistScan() }
+        listContainer.addView(importBtn)
+        listContainer.addView(TextView(this).apply {
+            text = "Importing adds entries only — anything already in your blocklist is kept. The camera will take over the whole screen while scanning."
+            textSize = 12f
+            setTextColor(themed("#6A716D", "#A4988B"))
+            setPadding(0, dp(8), 0, 0)
+        })
     }
 
     private fun startBlocklistScan() {
         transferSession = BlocklistTransfer.ImportSession()
-        scanningInvite = true
-        renderInviteUi()
-    }
-
-    private fun startBlocklistScanSession(surfaceView: android.view.SurfaceView) {
-        val scanner = QrScanner(this@AppManagerActivity, surfaceView) { scanned -> onQrScanned(scanned) }
+        addScanOverlay()
+        val scanner = QrScanner(this@AppManagerActivity, scanSurfaceView!!) { text -> onQrScanned(text) }
         blocklistScan = scanner
         if (!scanner.isPermissionGranted()) {
             requestPermissions(arrayOf(android.Manifest.permission.CAMERA), QR_SCAN_REQUEST_CODE)
@@ -1748,10 +1786,54 @@ class AppManagerActivity : AppCompatActivity() {
         scanner.start()
     }
 
-    private fun stopBlocklistScan() {
+    private fun addScanOverlay() {
+        if (scanOverlay != null) return
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(android.graphics.Color.BLACK)
+        }
+        val surfaceView = android.view.SurfaceView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0).apply { weight = 1f }
+        }
+        root.addView(surfaceView)
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(android.graphics.Color.BLACK)
+            setPadding(dp(16), dp(12), dp(16), dp(14))
+        }
+        val statusLp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dp(12)
+        }
+        scannerStatusView = TextView(this).apply {
+            text = "Scan the QR codes from the other phone to import your blocklist."
+            textSize = 13f
+            setTextColor(android.graphics.Color.WHITE)
+            layoutParams = statusLp
+        }
+        bar.addView(scannerStatusView)
+        val stopBtn = editorialButton("Stop") { stopBlocklistScan() }.apply {
+            setBackgroundColor(themed("#3A3F3C", "#4A4038"))
+            setTextColor(android.graphics.Color.WHITE)
+        }
+        bar.addView(stopBtn)
+        root.addView(bar)
+        (window.decorView as android.view.ViewGroup).addView(root)
+        scanOverlay = root
+        scanSurfaceView = surfaceView
+    }
+
+    private fun hideScanOverlay() {
         blocklistScan?.stop()
         blocklistScan = null
-        scanningInvite = false
+        scanOverlay?.let { (window.decorView as android.view.ViewGroup).removeView(it) }
+        scanOverlay = null
+        scanSurfaceView = null
+        scannerStatusView = null
+    }
+
+    private fun stopBlocklistScan() {
+        hideScanOverlay()
         transferSession = null
         renderInviteUi()
     }
@@ -1761,16 +1843,16 @@ class AppManagerActivity : AppCompatActivity() {
         blocklistScan?.resetScanLatch()
         val session = transferSession ?: return
         val json = try { org.json.JSONObject(text) } catch (_: Exception) {
-            statusBanner.text = "That QR is not a valid blocklist."
+            scannerStatusView?.text = "That QR is not a valid blocklist — try another."
             return
         }
         if (json.optString("t") != BlocklistTransfer.TYPE) {
-            statusBanner.text = "That QR is not a de-goop blocklist — nothing imported."
+            scannerStatusView?.text = "That QR is not a de-goop blocklist — try another."
             return
         }
         // single-part payload: the scanned text is the export JSON itself
         if (!json.has("d")) {
-            stopBlocklistScanOnly()
+            hideScanOverlay()
             finishMerge(json)
             return
         }
@@ -1781,7 +1863,7 @@ class AppManagerActivity : AppCompatActivity() {
                 scannerStatusView?.text = "Part ${outcome.index} of ${outcome.total} scanned. Scan the next."
             }
             is BlocklistTransfer.ImportSession.Result.Complete -> {
-                stopBlocklistScanOnly()
+                hideScanOverlay()
                 finishMerge(json = org.json.JSONObject().apply {
                     put("t", BlocklistTransfer.TYPE)
                     put("v", BlocklistTransfer.VERSION)
@@ -1791,16 +1873,14 @@ class AppManagerActivity : AppCompatActivity() {
                 })
             }
             is BlocklistTransfer.ImportSession.Result.Failure -> {
-                statusBanner.text = "Could not parse the QR: ${outcome.reason}"
+                scannerStatusView?.text = "Could not parse the QR (${outcome.reason}) — try the next one."
             }
         }
     }
 
     private fun stopBlocklistScanOnly() {
-        // stop the camera but leave the layout as-is (user may stop later)
-        blocklistScan?.stop()
-        blocklistScan = null
-        scanningInvite = false
+        hideScanOverlay()
+        transferSession = null
     }
 
     private fun finishMerge(json: org.json.JSONObject) {

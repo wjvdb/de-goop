@@ -12,8 +12,8 @@ android {
         applicationId = "com.local.dumbphonedpc"
         minSdk = 26
         targetSdk = 34
-        versionCode = 77
-        versionName = "1.20.24"
+        versionCode = 78
+        versionName = "1.20.25"
     }
 
     buildTypes {

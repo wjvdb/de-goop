@@ -21,7 +21,11 @@ No overpriced brick phone. No monthly subscription. No "Ignore limit for 15 minu
 ## Quick Start
 
 
-**Fastest option (no computer needed):** Open the **[QR provisioning page](https://wjvdb.github.io/de-goop/)**. 
+## **[CLICK HERE TO START](https://wjvdb.github.io/de-goop/)**
+
+> **Fastest option (no computer needed):** open the QR provisioning page and scan the QR on the phone.
+
+> **What gets blocked on a fresh install?** See [whatblock.md](whatblock.md).
 
 > **Heads-up: localhosting is unstable from January 1, 2027 and deprecated from March 1, 2027.**
 > The self-hosted localhost provisioning server (`setup.sh` / `setup.ps1` on port `4466`)

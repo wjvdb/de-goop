@@ -37,11 +37,8 @@ class QrScanner(
     private var captureSession: CameraCaptureSession? = null
     private var imageReader: ImageReader? = null
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var previewSurface: Surface? = null
-
     private val callback = object : android.view.SurfaceHolder.Callback {
         override fun surfaceCreated(holder: android.view.SurfaceHolder) {
-            previewSurface = holder.surface
             openCamera(holder.surface)
         }
         override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, w: Int, h: Int) {}
@@ -53,7 +50,12 @@ class QrScanner(
 
     fun start() {
         if (active.getAndSet(true)) return
-        surfaceView.holder.addCallback(callback)
+        val existing = surfaceView.holder.surface
+        if (existing != null) {
+            openCamera(existing)
+        } else {
+            surfaceView.holder.addCallback(callback)
+        }
     }
 
     fun stop() {
