@@ -345,45 +345,30 @@ object AppBlocklist {
      */
     private val HIDE_ONLY_PACKAGES = setOf("com.android.chrome")
 
+    fun isHideOnlyPackage(packageName: String): Boolean = HIDE_ONLY_PACKAGES.contains(packageName)
+
     /**
-     * Suspend, and hide only third-party apps. Hiding a SYSTEM package makes the features that
-     * depend on it vanish silently (e.g. Samsung's gesture navigation option disappeared when a
-     * web-link-handling system component got hidden), so system packages are suspended only —
-     * that fully blocks them and is trivially reversible.
+     * Removes blocked packages from the device: uninstalls user-installed apps, suspends
+     * system packages, hides hide-only apps (Chrome — the System WebView provider).
+     *
+     * The physical ladder lives in [AppRemover]; the sweep is a list of packages to remove.
+     * Deleting an app is far more destructive than hiding one, so the package that resolves
+     * as the HOME screen is never removed, whatever the blocklist says.
      */
     fun blockPackages(context: Context, dpm: DevicePolicyManager, admin: ComponentName, packages: Array<String>) {
         if (packages.isEmpty()) return
-        val (hideOnly, regular) = packages.partition { HIDE_ONLY_PACKAGES.contains(it) }
-        if (regular.isNotEmpty()) {
-            try {
-                dpm.setPackagesSuspended(admin, regular.toTypedArray(), true)
-            } catch (_: Exception) {
-                for (pkg in regular) {
-                    try {
-                        dpm.setPackagesSuspended(admin, arrayOf(pkg), true)
-                    } catch (_: Exception) {}
-                }
-            }
+        val defaultHome = try {
+            context.packageManager.resolveActivity(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                PackageManager.MATCH_DEFAULT_ONLY
+            )?.activityInfo?.packageName
+        } catch (_: Exception) {
+            null
         }
-        val pm = context.packageManager
-        for (pkg in regular) {
-            val isSystem = try {
-                (pm.getApplicationInfo(pkg, 0).flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
-            } catch (_: Exception) {
-                true // unknown package: treat as system (conservative, suspend-only)
-            }
-            if (isSystem) continue
+        for (pkg in packages) {
+            if (pkg == defaultHome) continue
             try {
-                dpm.setApplicationHidden(admin, pkg, true)
-            } catch (_: Exception) {}
-        }
-        for (pkg in hideOnly) {
-            // Undo any previous suspension (which broke WebView), then hide instead.
-            try {
-                dpm.setPackagesSuspended(admin, arrayOf(pkg), false)
-            } catch (_: Exception) {}
-            try {
-                dpm.setApplicationHidden(admin, pkg, true)
+                AppRemover.remove(context, dpm, admin, pkg)
             } catch (_: Exception) {}
         }
     }

@@ -41,6 +41,10 @@
             android:name=".InstallResultReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".PackageRemovalReceiver"
+            android:exported="false" />
+
         <activity
             android:name=".ProvisioningModeActivity"
             android:exported="true"

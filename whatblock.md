@@ -1,6 +1,6 @@
 # What get's blocked on a fresh install — and how
 
-A fresh de-goop install applies the lockdown in two phases — synchronously at enrollment, then on a background sweep — and blocks things in **six independent layers**. Nothing is uninstalled: apps and sites stay on the device, they are suspended/hidden/filtered. Nothing is blocked because a check ran slow, because the setup wizard ran, or because this document was written — only the code paths below.
+A fresh de-goop install applies the lockdown in two phases — synchronously at enrollment, then on a background sweep — and blocks things in **six independent layers**. Non-system blocked apps are **removed from storage** (uninstalled). System apps and Chrome stay installed, and are suspended/hidden/filtered. Nothing is blocked because a check ran slow, because the setup wizard ran, or because this document was written — only the code paths below.
 
 ---
 
@@ -18,8 +18,8 @@ A fresh de-goop install applies the lockdown in two phases — synchronously at 
    - `PrivateDnsManager.enforceDefaultDns` → the local DNS VPN starts
 
 2. **~2 minutes after enrollment (background)** — the full app sweep runs
-   (`AppBlocklist.enforceAllInstalled`) → everything matching the denylist is
-   suspended/hidden ([Layer 2](#layer-2-app-package-denylist)).
+   (`AppBlocklist.enforceAllInstalled`) → everything matching the denylist is removed
+   per [Layer 2](#layer-2-app-package-denylist).
 
 3. **Continuously** — package installs trigger the same sweep (`PackageChangeReceiver`), hosts are
    refreshed daily, and the VPN self-heals and restarts on stale heartbeats.
@@ -51,11 +51,19 @@ third-party browser detection).
 
 For each match:
 
-- **Non-system apps** → suspended AND hidden (launcher icon removed, "Open" never works).
+- **Non-system apps** → **uninstalled** (deleted from storage). Uninstalling is what makes
+  the blocklist mean something — hiding an app only hides it. The removal is performed by
+  `AppRemover` via `PackageInstaller.uninstall`:
+  - if the platform refuses the uninstall (or the app survives it, e.g. an update-only
+    removal), the package falls back to hiding it, and to suspending it if that also
+    refuses — the same ladder, never an uninstall loop;
+  - `PackageRemovalReceiver` reports the async uninstall result and drives that same fallback.
+  - system packages are never sent to the uninstall path.
 - **System packages** → suspended only (hiding a system package silently removes features
-  that depend on it — e.g. gesture navigation — so that never happens).
-- **Chrome** → hidden only, explicitly never suspended (it's the Android System WebView
-  provider; suspending it would break WebView in every app).
+  that depend on it — e.g. gesture navigation — and deleting one is impossible anyway, so
+  that never happens).
+- **Chrome** → hidden only, explicitly never suspended or uninstalled (it's the Android
+  System WebView provider; suspending or removing it would break WebView in every app).
 - **Protected packages** → never touched — see below.
 - **Allowlisted packages** → actively un-suspended and un-hidden even if previously blocked —
   see below.
@@ -188,7 +196,7 @@ toast.
 Anything you add under **My blocks** — blocked packages, watched packages (usage prompt) and
 blocked domains — is enforced immediately and also included in Layer 2/3/4 as applicable:
 
-- Blocked packages → suspended + hidden like any other denylist hit.
+- Blocked packages → uninstalled (deleted from storage), like any other denylist hit.
 - Watched packages → unlimited-blocking is disabled but a confirmation prompt fires after
   30 minutes of continuous screen time (a system notification with **Block now** / **Keep**).
 - Blocked websites → added to the Chrome URLBlocklist (Layer 3).
@@ -201,7 +209,7 @@ blocked domains — is enforced immediately and also included in Layer 2/3/4 as 
 | Thing | Why |
 |---|---|
 | WhatsApp, Telegram, Signal, Gmail/GM, Google Maps, Messages, Spotify | In the allowlist. |
-| System UI, launchers, Settings, Play Store, setup wizards, GMS | Protected — never suspended. |
+| System UI, launchers, Settings, Play Store, setup wizards, GMS | Protected — never suspended, never touched. |
 | Chrome (as the WebView provider) | Hidden as a browser, but the WebView core stays alive. |
 | Android Auto (gearhead), Play services, GSF | Excluded from the VPN so Auto and provisioning stay alive. |
 | Your existing home screen | Never blocked, regardless of what else matches. |
@@ -214,5 +222,7 @@ blocked domains — is enforced immediately and also included in Layer 2/3/4 as 
 Fresh install → **enrollment time** (restrictions, PIN, Chrome policy, DNS VPN) → **~2 min**
 (app sweep) → **daily** (hosts refresh) → **every 15 min** (stale-tunnel check).
 
-Blocking is **DNS + package policy + Chrome policy + F-Droid moderation + user overrides**,
-with nothing uninstalled, nothing deleted, and everything reversible.
+Blocking is **DNS + package policy + Chrome policy + F-Droid moderation + user overrides**.
+Non-system blocked apps are **deleted from storage** — that is the one irreversible step.
+System apps are suspended (reversible) and Chrome is hidden (reversible), everything else is
+filtered or metadata-only, and allowlist remediation actively un-suspends and un-hides.

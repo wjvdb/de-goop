@@ -1580,7 +1580,7 @@ class AppManagerActivity : AppCompatActivity() {
         val reason = if (fromPrompt) "You've used $label for $mins minutes today. That much time in one app can become an addiction.\n\n" else ""
         val first = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Permanently block $label?")
-            .setMessage("${reason}This will permanently block $pkg on this device. This cannot be removed in de-goop.")
+            .setMessage("${reason}This will permanently block $pkg on this device${if (pkg == "com.android.chrome") "" else " and remove it from storage"}. This cannot be removed in de-goop.")
             .setPositiveButton("Continue") { _, _ ->
                 androidx.appcompat.app.AlertDialog.Builder(this)
                     .setTitle("Confirm permanent block")
