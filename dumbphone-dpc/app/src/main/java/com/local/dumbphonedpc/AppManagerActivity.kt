@@ -47,6 +47,8 @@ import java.net.URL
 
 /** Manages local APK installs and self-updates via Device Owner PackageInstaller. */
 class AppManagerActivity : AppCompatActivity() {
+    private val QR_SCAN_REQUEST_CODE = 77
+
 
     /** One APK file inside a split bundle (base + config splits installed in one session). */
     private data class ApkFile(val name: String, val url: String, val sha256: String)
@@ -90,7 +92,10 @@ class AppManagerActivity : AppCompatActivity() {
     private var pleadDialog: androidx.appcompat.app.AlertDialog? = null
     private var pleadJob: Job? = null
     private var pleadShownForWindowEnd: Long = 0L
-    private var inviteServer: InviteServer? = null
+    private var blocklistScan: QrScanner? = null
+    private var transferSession: BlocklistTransfer.ImportSession? = null
+    private var scanningInvite = false
+    private var scannerStatusView: TextView? = null
     private lateinit var serverRow: LinearLayout
     private lateinit var fdroidRow: LinearLayout
     private lateinit var updatesRow: LinearLayout
@@ -160,6 +165,22 @@ class AppManagerActivity : AppCompatActivity() {
         confirmPermanentBlock(pkg, label, fromPrompt = true)
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode == QR_SCAN_REQUEST_CODE) {
+            val granted = results.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (granted && blocklistScan != null) {
+                blocklistScan?.start()
+            } else {
+                blocklistScan?.stop()
+                blocklistScan = null
+                scanningInvite = false
+                statusBanner.text = "Camera permission needed to import a blocklist — enable it in Settings."
+                renderInviteUi()
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (::lockDnsBtn.isInitialized) updateDnsUi(lockDnsBtn, softLockBtn)
@@ -175,7 +196,6 @@ class AppManagerActivity : AppCompatActivity() {
         githubCheckJob?.cancel()
         uninstallTick?.cancel()
         pleadJob?.cancel()
-        inviteServer?.stop()
         try {
             unregisterReceiver(installResultReceiver)
         } catch (_: Exception) {}
@@ -205,7 +225,7 @@ class AppManagerActivity : AppCompatActivity() {
             letterSpacing = 0.08f
             isAllCaps = true
             setTextColor(themed("#1A1D1B", "#F3EFE8"))
-            setBackgroundColor(themed("#F9F7EF", "#211D17"))
+            setBackgroundColor(Color.TRANSPARENT)
             setPadding(dp(6), dp(8), dp(6), dp(8))
             minWidth = 0
             setSingleLine(true)
@@ -565,6 +585,7 @@ class AppManagerActivity : AppCompatActivity() {
         loadingJob?.cancel()
         dotsJob?.cancel()
         githubCheckJob?.cancel()
+        stopBlocklistScanOnly()
         mode = newMode
         updateTabUi()
         cachedApps = emptyList()
@@ -587,7 +608,7 @@ class AppManagerActivity : AppCompatActivity() {
                 }
             }
             "invite" -> {
-                statusBanner.text = "Invite friend: host the provisioning page from this phone."
+                statusBanner.text = "Invite friend: scan the QR below or open the public page. No server hosting needed."
                 renderInviteUi()
             }
             else -> {
@@ -1604,22 +1625,10 @@ class AppManagerActivity : AppCompatActivity() {
 
     private fun renderInviteUi() {
         listContainer.removeAllViews()
-        val server = inviteServer
-        if (server == null) {
-            val startBtn = editorialButton("Start hosting (invite friend)") {
-                try {
-                    inviteServer = InviteServer(this@AppManagerActivity, 8787)
-                    inviteServer?.start()
-                    statusBanner.text = "Hosting ${inviteServer?.url} — keep this phone awake and on Wi-Fi."
-                } catch (e: Exception) {
-                    statusBanner.text = "Could not start server: ${e.message}"
-                }
-                renderInviteUi()
-            }
-            listContainer.addView(startBtn)
-            return
-        }
-        val qr = server.qrBitmap()
+
+        // ---- public invite QR (unchanged) ----
+        val checksum = InviteQr.signatureChecksum(this@AppManagerActivity)
+        val qr = InviteQr.qrBitmap(InviteQr.payload(checksum))
         if (qr != null) {
             val image = android.widget.ImageView(this).apply { setImageBitmap(qr) }
             listContainer.addView(image, LinearLayout.LayoutParams(dp(280), dp(280)).apply {
@@ -1628,16 +1637,181 @@ class AppManagerActivity : AppCompatActivity() {
             })
         }
         listContainer.addView(TextView(this).apply {
-            text = "Scan this QR with the other phone, or open ${server.url} on it.\nBoth phones must be on the same Wi-Fi; keep this phone awake."
+            text = "Share the QR with the other phone — or open the public page and scan the QR there. Both phones need internet to download the app; nothing is hosted on this phone."
             setTextColor(themed("#5F6763", "#BEB5A6"))
             setPadding(0, dp(4), 0, dp(12))
         })
-        val stopBtn = editorialButton("Stop hosting") {
-            server.stop()
-            inviteServer = null
-            renderInviteUi()
+        val linkBtn = editorialButton("Open public page") {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(InviteQr.PUBLIC_PAGE_URL)))
+            } catch (e: Exception) {
+                statusBanner.text = "Could not open browser: ${e.message}"
+            }
         }
-        listContainer.addView(stopBtn)
+        listContainer.addView(linkBtn)
+        val copyBtn = editorialButton("Copy invite link") {
+            val clip = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            clip?.setPrimaryClip(android.content.ClipData.newPlainText("invite link", InviteQr.PUBLIC_PAGE_URL))
+            statusBanner.text = "Invite link copied — send it to the other phone."
+        }
+        listContainer.addView(copyBtn)
+
+        // ---- custom blocklist export / import ----
+        listContainer.addView(TextView(this).apply {
+            text = "Custom blocklist"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(themed("#1A1D1B", "#F3EFE8"))
+            setPadding(0, dp(20), 0, dp(8))
+        })
+        val summary = BlocklistTransfer.summary(this)
+        listContainer.addView(TextView(this).apply {
+            text = "${summary.apps} apps  \u2022  ${summary.watched} watches  \u2022  ${summary.websites} websites"
+            textSize = 12.5f
+            setTextColor(themed("#5F6763", "#BEB5A6"))
+            setPadding(0, 0, 0, dp(10))
+        })
+        val parts = BlocklistTransfer.parts(this)
+        if (parts.isEmpty()) {
+            listContainer.addView(TextView(this).apply {
+                text = "Nothing to export yet — block an app or website in \u201CMy blocks\u201D first."
+                textSize = 13f
+                setTextColor(themed("#6A716D", "#A4988B"))
+            })
+        } else {
+            val multi = parts.size > 1
+            listContainer.addView(TextView(this).apply {
+                text = if (multi) "Export QR — ${parts.size} parts (large blocklist)" else "Export QR"
+                textSize = 11f
+                setTextColor(themed("#6A716D", "#A4988B"))
+                setPadding(0, 0, 0, dp(6))
+            })
+            parts.forEach { part ->
+                val bitmap = InviteQr.qrBitmap(part.text, 480)
+                if (bitmap != null) {
+                    listContainer.addView(android.widget.ImageView(this).apply { setImageBitmap(bitmap) },
+                        LinearLayout.LayoutParams(dp(220), dp(220)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+                }
+                listContainer.addView(TextView(this).apply {
+                    text = if (multi) "Part ${part.index} of ${part.total}" else "Single QR"
+                    textSize = 11f
+                    setTextColor(themed("#6A716D", "#A4988B"))
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(4), 0, dp(10))
+                })
+            }
+        }
+
+        if (scanningInvite) {
+            val surfaceView = android.view.SurfaceView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(240)).apply {
+                    bottomMargin = dp(12)
+                }
+            }
+            listContainer.addView(surfaceView)
+            surfaceView.post { startBlocklistScanSession(surfaceView) }
+            val stopBtn = editorialButton("Stop scanning") { stopBlocklistScan() }
+            listContainer.addView(stopBtn)
+            val statusText = TextView(this).apply {
+                text = "Scan the QR codes from the other phone to import your blocklist."
+                textSize = 11f
+                setTextColor(themed("#6A716D", "#A4988B"))
+                setPadding(0, dp(6), 0, 0)
+            }
+            listContainer.addView(statusText)
+            scannerStatusView = statusText
+        } else {
+            val importBtn = editorialButton("Scan QR to import your blocklist") { startBlocklistScan() }
+            listContainer.addView(importBtn)
+            listContainer.addView(TextView(this).apply {
+                text = "Importing adds entries only — anything already in your blocklist is kept."
+                textSize = 12f
+                setTextColor(themed("#6A716D", "#A4988B"))
+                setPadding(0, dp(8), 0, 0)
+            })
+        }
+    }
+
+    private fun startBlocklistScan() {
+        transferSession = BlocklistTransfer.ImportSession()
+        scanningInvite = true
+        renderInviteUi()
+    }
+
+    private fun startBlocklistScanSession(surfaceView: android.view.SurfaceView) {
+        val scanner = QrScanner(this@AppManagerActivity, surfaceView) { scanned -> onQrScanned(scanned) }
+        blocklistScan = scanner
+        if (!scanner.isPermissionGranted()) {
+            requestPermissions(arrayOf(android.Manifest.permission.CAMERA), QR_SCAN_REQUEST_CODE)
+            return
+        }
+        scanner.start()
+    }
+
+    private fun stopBlocklistScan() {
+        blocklistScan?.stop()
+        blocklistScan = null
+        scanningInvite = false
+        transferSession = null
+        renderInviteUi()
+    }
+
+    private fun onQrScanned(text: String) {
+        // keep the scanner alive for the next part
+        blocklistScan?.resetScanLatch()
+        val session = transferSession ?: return
+        val json = try { org.json.JSONObject(text) } catch (_: Exception) {
+            statusBanner.text = "That QR is not a valid blocklist."
+            return
+        }
+        if (json.optString("t") != BlocklistTransfer.TYPE) {
+            statusBanner.text = "That QR is not a de-goop blocklist — nothing imported."
+            return
+        }
+        // single-part payload: the scanned text is the export JSON itself
+        if (!json.has("d")) {
+            stopBlocklistScanOnly()
+            finishMerge(json)
+            return
+        }
+        val outcome = session.addPart(json)
+        when (outcome) {
+            is BlocklistTransfer.ImportSession.Result.Progress -> {
+                statusBanner.text = "Scanned part ${outcome.index} of ${outcome.total} — keep scanning."
+                scannerStatusView?.text = "Part ${outcome.index} of ${outcome.total} scanned. Scan the next."
+            }
+            is BlocklistTransfer.ImportSession.Result.Complete -> {
+                stopBlocklistScanOnly()
+                finishMerge(json = org.json.JSONObject().apply {
+                    put("t", BlocklistTransfer.TYPE)
+                    put("v", BlocklistTransfer.VERSION)
+                    put("a", outcome.apps)
+                    put("w", outcome.watched)
+                    put("s", outcome.websites)
+                })
+            }
+            is BlocklistTransfer.ImportSession.Result.Failure -> {
+                statusBanner.text = "Could not parse the QR: ${outcome.reason}"
+            }
+        }
+    }
+
+    private fun stopBlocklistScanOnly() {
+        // stop the camera but leave the layout as-is (user may stop later)
+        blocklistScan?.stop()
+        blocklistScan = null
+        scanningInvite = false
+    }
+
+    private fun finishMerge(json: org.json.JSONObject) {
+        val apps = json.optJSONArray("a") as? org.json.JSONArray ?: org.json.JSONArray()
+        val watched = json.optJSONArray("w") as? org.json.JSONArray ?: org.json.JSONArray()
+        val websites = json.optJSONArray("s") as? org.json.JSONArray ?: org.json.JSONArray()
+        val result = BlocklistTransfer.merge(this@AppManagerActivity, apps, watched, websites)
+        transferSession = null
+        statusBanner.text = "Imported ${result.appsAdded} apps, ${result.watchedAdded} watches, ${result.websitesAdded} websites."
+        Toast.makeText(this, "Added ${result.appsAdded} apps, ${result.watchedAdded} watches, ${result.websitesAdded} websites", Toast.LENGTH_LONG).show()
+        renderInviteUi()
     }
 
     private fun onVpnToggleClick() {

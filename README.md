@@ -143,7 +143,7 @@ Android ships with enterprise management (MDM) built right in—the same lock-do
 ## Credits
 
 - The local DNS filtering/VPN is based on and inspired by **[DNSNet](https://github.com/t895/DNSNet)** by [t895 (Charles Lombardo)](https://github.com/t895) (GPL-3.0). The design is borrowed; the implementation (Kotlin + the Rust tunnel core, written specifically for this project) is original work and is not a fork of DNSNet.
-- **QR code generation** — server-side QR codes use [Nayuki's QR Code Generator library](https://www.nayuki.io/page/qr-code-generator-library) (MIT), vendored into `server.py`. Invite-server QR codes use [ZXing](https://github.com/zxing/zxing) core 3.5.3 (Apache 2.0).
+- **QR code generation** — server-side QR codes use [Nayuki's QR Code Generator library](https://www.nayuki.io/page/qr-code-generator-library) (MIT), vendored into `server.py`. In-app invite and blocklist export QR codes use [ZXing](https://github.com/zxing/zxing) core 3.5.3 (Apache 2.0).
 - **Hosts blocklist data** — downloaded at runtime by the app (never bundled with this repo) from **[Steven Black's unified hosts](https://github.com/StevenBlack/hosts)**, licensed MIT.
 - **Rust DNS core** — the `rust/degoop-dns` crate is original Rust code written for this project; see that directory for its own header comments about the design it borrows from DNSNet.
 
