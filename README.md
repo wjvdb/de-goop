@@ -20,14 +20,16 @@ No overpriced brick phone. No monthly subscription. No "Ignore limit for 15 minu
 
 ## Quick Start
 
+
+**Fastest option (no computer needed):** Open the **[QR provisioning page](https://wjvdb.github.io/de-goop/)**. 
+
 > **Heads-up: localhosting is unstable from January 1, 2027 and deprecated from March 1, 2027.**
 > The self-hosted localhost provisioning server (`setup.sh` / `setup.ps1` on port `4466`)
 > stops being maintained from that date — enroll with **ADB** (below) or the **QR provisioning
 > page** instead. Back up anything you care about first.
 
-**Fastest option (no computer needed):** Open the **[QR provisioning page](https://wjvdb.github.io/de-goop/)**. *(Self-hosted localhost setup is deprecated from March 1, 2027 — see below.)*
 
-> **Heads up:** QR enrollment only works on a freshly wiped phone — you will need to **factory-reset** the device during setup. The ADB path below does **not** require a factory reset.
+> QR enrollment only works on a freshly wiped phone but the ADB path below does **not** require a factory reset.
 
 ### 1. Enroll with ADB (recommended)
 
