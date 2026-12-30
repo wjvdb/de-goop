@@ -73,7 +73,6 @@ if ($LASTEXITCODE -eq 0) { adb shell dpm set-device-owner com.local.dumbphonedpc
 
 `$HOME/de-goop-mdm/dumbphone-dpc.apk` is the signed APK produced by the setup script. Once Device Owner is set, `DISALLOW_DEBUGGING_FEATURES` locks adb out by design.
 
-
 ---
 
 ## Preview
