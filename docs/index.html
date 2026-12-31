@@ -99,6 +99,34 @@
       margin: 0; font-size: 13px; line-height: 1.75; color: #3E4542; max-width: 92ch;
     }
     .disclaimer strong { color: var(--ink); }
+    .blocked-panel { padding: 20px 28px 28px; border-bottom: var(--hairline); background: var(--paper); }
+    .blocked-panel .section-label { align-items: baseline; }
+    .blocked-hint { font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+    .blocked-lede { margin: 0 0 16px; font-size: 13px; line-height: 1.75; color: #3E4542; max-width: 92ch; }
+    details.fold { border: var(--hairline); background: var(--bg); }
+    details.fold > summary {
+      list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+      padding: 14px 16px; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink);
+    }
+    details.fold > summary::-webkit-details-marker { display: none; }
+    details.fold > summary:hover { color: var(--ok); }
+    .fold-arrow::before { content: "+"; margin-right: 8px; color: var(--muted); }
+    details[open].fold > summary .fold-arrow::before { content: "\2013"; }
+    .fold-body { border-top: var(--hairline); padding: 16px; display: grid; gap: 14px; }
+    .fold-group { display: grid; gap: 3px; }
+    .fold-group h4 { margin: 0; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink); }
+    .fold-group p { margin: 0; font-size: 13px; line-height: 1.75; color: #3E4542; max-width: 96ch; }
+    .text-panel { padding: 20px 28px 28px; border-bottom: var(--hairline); background: var(--bg); }
+    .text-panel .section-label { align-items: baseline; }
+    .text-lede { margin: 0 0 10px; font-size: 14px; line-height: 1.7; color: var(--ink); }
+    .text-lede strong, .text-notes strong { color: var(--ok); }
+    .text-notes { margin: 0; font-size: 13px; line-height: 1.75; color: #3E4542; max-width: 92ch; }
+    .text-notes p { margin: 0 0 8px; }
+    .text-notes p:last-child { margin-bottom: 0; }
+    @media (max-width: 860px) {
+      .blocked-panel, .text-panel { padding: 18px 24px 24px; }
+    }
+
     @media (max-width: 860px) {
       .masthead, .grid { grid-template-columns: 1fr; }
       .masthead .title-block, .qr-col { border-right: none; border-bottom: var(--hairline); padding-right: 0; padding-bottom: 24px; }
@@ -160,8 +188,36 @@
       </div>
     </div>
 
+    <div class="blocked-panel">
+      <p class="section-label"><span>03 / What's blocked?</span><span class="blocked-hint">Expand to see everything</span></p>
+      <p class="blocked-lede">Fresh install blocks in six layers — device-owner restrictions, the app sweep, Chrome URLBlocklist, DNS, F-Droid moderation and user overrides. Every non-system app below is <strong>uninstalled from storage</strong> (not just hidden); system apps are suspended and hidden; Chrome is hidden but kept for its WebView.</p>
+      <details class="fold">
+        <summary><span>All blocked categories &amp; apps</span><span class="fold-arrow"></span></summary>
+        <div class="fold-body">
+          <div class="fold-group"><h4>Short-form video &amp; visual social media</h4><p>YouTube family, TikTok / Douyin / Musically / Triller / Likee / Bigo, Instagram / Threads, Facebook, Snapchat, RedNote / Xiaohongshu, Pinterest, BeReal, Locket, Lapse, Triller, Newsflapper-video, Upscrolled, Kuaishou, RecTwo (roposo), Firework, Fanbase, VSCO, Imgur, 9GAG, Ifunny, AzarLive, LiveU, Reddit, Tumblr, Twitch, Likee</p></div>
+          <div class="fold-group"><h4>Short-form drama / cliffhanger</h4><p>NewLeaf, Storymatrix, Shorttv, Goodshort, Netshort, DramaWave, PocketFM</p></div>
+          <div class="fold-group"><h4>Live streaming &amp; binge video</h4><p>Twitch, Kick, BigoLive, Sgiggle, Trovo, Netflix, Disney+, Hulu, HBO / Warner Bros (hbomax), Amazon (avod), Peacock, CBS, Crunchyroll, Tutub, Pluto TV, Plex, Viki</p></div>
+          <div class="fold-group"><h4>News &amp; visual card aggregators</h4><p>Google Magazines / News, Flipboard, SmartNews, NewsBreak, Yahoo News, Bing News, Ground News, inkl, Nis, Eterno, Newshunt, Yana</p></div>
+          <div class="fold-group"><h4>Chinese / ultra-cheap &amp; gamified shops</h4><p>Temu, Shein, AliExpress, Wish, Joom, Dhgate, BangGood, Shopee (regionals), Lazada, ShopCider</p></div>
+          <div class="fold-group"><h4>Dating &amp; swipe discovery</h4><p>Tinder, Hinge, Bumble, Grindr, Badoo, OkCupid, Hily, Feeld, Coffee Meets Bagel, Pure, Match, Her, Boo, Happn, Fruits, Taimi, Raya, Wizz, Yubo</p></div>
+          <div class="fold-group"><h4>Polymarket &amp; sports betting</h4><p>Polymarket (keyword match), DraftKings, Fanduel, Bet365, BetMGM, Caesars, Unibet</p></div>
+          <div class="fold-group"><h4>Mobile games (addictive / gacha / loop)</h4><p>Genshin Impact, Wuthering Waves, NiKK, Blue Archive, Reverse:1999, Azur Lane, SnqxExilium, Ash Echoes, Fate/Grand Order, Arknights, Summoners War (com2us), RaidLegends, hgame, Roblox, Brawl Stars, Pokemon TCG, FIFA / FC24, Marvel Snap, Master Duel, DB Legends, Candy Crush, Royal Match, Homescapes, Gardenscapes, Toon Blast, Toy Blast, Merge Mansion, Travel Town, Block Blast, Monopoly Go, Coin Master, Slotomania, Clash of Clans / Clash Royale, Whiteout, Last War, Rise of Kingdoms, Evony, Hayday, Township, Pokemon Go, Monster Hunter Now, Fortnite, PUBG Mobile, Call of Duty, Free Fire (max), Story Gamer, Mobile Legends, Wild Rift, Fall Buddies, Subway Surfer, NYTimes Crossword / Wordle</p></div>
+          <div class="fold-group"><h4>AI companion apps</h4><p>Character.AI, Replika, Nomi, Kindroid, Beauchamp, Weaver (prod), Polybuzz, Janitorai, Crushon, Paradot</p></div>
+          <div class="fold-group"><h4>Gamified learning &amp; habit apps</h4><p>Duolingo, Headway, Deepstash, Scrolled, Blinkist, Shortform, Curio, Nibble, Language Drops, Babbel, Busuu, Memrise, Mimo, Brilliant, Kahoot, Quizlet, Yousician, Wonder, Lumosity, Peak Brain, Impulse, Finch, Habitica, Strava, SweatCoin</p></div>
+          <div class="fold-group"><h4>Tor Browser</h4><p>Orbot / Tor Browser — <code>org.torproject.torbrowser</code>, <code>org.torproject.torbrowser_alpha</code>, <code>com.ornet.torbrowser</code></p></div>
+        </div>
+      </details>
+      <p class="blocked-lede" style="margin-top:14px">Plus ~150 keyword matches in package names (<code>tiktok</code>, <code>facebook</code>, <code>twitch</code>, <code>netflix</code>, <code>genshin</code>, <code>polymarket</code>, betting brands and more), any third-party browser responding to HTTP/HTTPS, and everything you add under <strong>My blocks</strong>. Websites are also blocked in Chrome (a URL blocklist) and DNS; anything on the Steven Black hosts list fails to resolve. Non-system blocked apps are <strong>deleted from storage</strong>.</p>
+    </div>
+
+    <div class="text-panel">
+      <p class="section-label"><span>04 / Can I still text?</span><span>yes — messengers are the exception</span></p>
+      <p class="text-lede"><strong>WhatsApp, Signal, Telegram, Discord and KakaoTalk all stay working natively</strong> — they're on the allowlist, never blocked, even when their package names would match a denylist keyword.</p>
+      <p class="text-notes"><strong>Snapchat and Facebook Messenger are blocked natively</strong> — they're feed/social apps, not messengers. If you still want to use them, add them to the third-party app <strong>Beeper</strong>, which carries only chats (no feeds) and works on top of the platforms, so messaging keeps working without losing the rest of the phone to social feeds.</p>
+    </div>
+
     <div class="disclaimer">
-      <p class="section-label"><span>03 / Privacy</span><span>Android's warning</span></p>
+      <p class="section-label"><span>05 / Privacy</span><span>Android's warning</span></p>
       <p>Android warns during Device Owner enrollment that <strong>your data may not be private</strong> — because a Device Owner could, in principle, manage the device. <strong>That is not the case with de-goop.</strong> There is no company, no account, no remote admin, no telemetry, and no server collecting anything. All blocking, DNS filtering, and enforcement run locally on your phone, and <strong>your personal data never leaves your phone</strong> — the only network traffic is downloading the public hosts blocklist and the updates you choose to install.</p>
     </div>
   </div>
