@@ -27,6 +27,13 @@ No overpriced brick phone. No monthly subscription. No "Ignore limit for 15 minu
 
 > **What gets blocked on a fresh install?** See [whatblock.md](whatblock.md).
 
+> **Privacy disclaimer — Android's "your data may not be private" warning:** during Device Owner
+> enrollment Android warns that your data may not be private, because a Device Owner *could*
+> manage the device. **That is not the case with de-goop.** There is no company, no account, no
+> remote admin, no telemetry, and no server collecting anything. All blocking, DNS filtering, and
+> enforcement run locally on your phone, and **your personal data never leaves your phone** — the
+> only network traffic is downloading the public hosts blocklist and the updates you choose to install.
+
 > **Heads-up: localhosting is unstable from January 1, 2027 and deprecated from March 1, 2027.**
 > The self-hosted localhost provisioning server (`setup.sh` / `setup.ps1` on port `4466`)
 > stops being maintained from that date — enroll with **ADB** (below) or the **QR provisioning

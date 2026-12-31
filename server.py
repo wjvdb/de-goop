@@ -1962,6 +1962,15 @@ def render_index_html(
       color: var(--muted); text-decoration: none; border-bottom: 1px solid transparent;
     }}
     a.btn:hover, button.btn:hover {{ color: var(--ink); border-bottom-color: var(--ink); }}
+    .disclaimer {{
+      padding: 20px 28px; border-bottom: var(--hairline);
+      background: var(--paper);
+    }}
+    .disclaimer .section-label {{ margin-bottom: 10px; }}
+    .disclaimer p {{
+      margin: 0; font-size: 13px; line-height: 1.75; color: #3E4542; max-width: 92ch;
+    }}
+    .disclaimer strong {{ color: var(--ink); }}
     details.wizard {{ border-bottom: var(--hairline); }}
     details.wizard > summary {{
       list-style: none; cursor: pointer; padding: 18px 0;
@@ -2058,6 +2067,11 @@ def render_index_html(
           </li>
         </ol>
       </div>
+    </div>
+
+    <div class="disclaimer">
+      <p class="section-label"><span>03 / Privacy</span><span>Android's warning</span></p>
+      <p>Android warns during Device Owner enrollment that <strong>your data may not be private</strong> — because a Device Owner could, in principle, manage the device. <strong>That is not the case with de-goop.</strong> There is no company, no account, no remote admin, no telemetry, and no server collecting anything. All blocking, DNS filtering, and enforcement run locally on your phone, and <strong>your personal data never leaves your phone</strong> — the only network traffic is downloading the public hosts blocklist and the updates you choose to install.</p>
     </div>
 
     <details class="wizard">
