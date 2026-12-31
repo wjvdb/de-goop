@@ -95,7 +95,15 @@ matches.
 WhatsApp (both `com.whatsapp` and `com.whatsapp.w4b`), Telegram, Signal (securesms), Google
 Maps, Google GMail (GM), the Play Store (`com.android.vending`), Google Messages, Spotify,
 Chrome. (Chrome is allowed to **stay installed but is hidden** so it can't be used as a
-browser — see below.)
+browser — see below.) The Morphe-patched Messenger build (renamed package — see
+`DnsConfig.MANAGED_MESSENGER_PACKAGE`) is also allowlisted: it is never blocked or
+uninstalled. The official Messenger package (`com.facebook.orca`) stays blocked.
+
+Installing the managed Messenger build (a Morphe-patched build repackaged under
+`DnsConfig.MANAGED_MESSENGER_PACKAGE`) is additionally gated: the install is only allowed
+after an explicit operator attestation that the build contains the feed removal, and
+unverified/checksum-less installs are refused. de-goop never hosts or distributes the
+official Messenger APK — it guides you through obtain → patch → serve, like Morphe does.
 
 ### Protected (never blocked, never touched)
 
@@ -163,8 +171,11 @@ whitelist overrides the hosts list regardless of what it says.
 
 **Exclusions**
 
-Android Auto (`gearhead`), Play services, and GSF are explicitly **outside** the VPN (they
-share the com.google.uid.shared UID and carry AA transport/setup; a tunnel breaks AA).
+Android Auto (`gearhead`), Play services, GSF, and the Morphe-patched Messenger build are
+explicitly **outside** the VPN (gearhead shares the com.google.uid.shared UID and carries
+AA transport/setup; a tunnel breaks AA). The patched Messenger is excluded the same way — it
+must reach Meta's backend, which the local filter blocks; the patch itself (no feed button)
+happens offline and is not something a network layer can selectively filter out.
 
 **What this layer does NOT do**
 

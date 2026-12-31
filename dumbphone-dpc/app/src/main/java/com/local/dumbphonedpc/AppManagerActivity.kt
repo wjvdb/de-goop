@@ -93,6 +93,8 @@ class AppManagerActivity : AppCompatActivity() {
     private var pleadJob: Job? = null
     private var pleadShownForWindowEnd: Long = 0L
     private var blocklistScan: QrScanner? = null
+    private var serverScan: QrScanner? = null
+    private var scanOverlayMode: String = "blocklist"
     private var transferSession: BlocklistTransfer.ImportSession? = null
     private var scannerStatusView: TextView? = null
     private var scanOverlay: LinearLayout? = null
@@ -173,13 +175,17 @@ class AppManagerActivity : AppCompatActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, results)
         if (requestCode == QR_SCAN_REQUEST_CODE) {
             val granted = results.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (granted && serverScan != null) {
+                serverScan?.start()
+                return
+            }
             if (granted && blocklistScan != null) {
                 blocklistScan?.start()
             } else {
                 hideScanOverlay()
                 transferSession = null
-                statusBanner.text = "Camera permission needed to import a blocklist — enable it in Settings."
-                renderInviteUi()
+                statusBanner.text = "Camera permission needed — enable it in Settings."
+                if (scanOverlayMode == "server") renderApps() else renderInviteUi()
             }
         }
     }
@@ -400,8 +406,10 @@ class AppManagerActivity : AppCompatActivity() {
             fetchCatalog()
         }
 
+        val scanServerBtn = editorialButton("Scan QR") { startServerScan() }
         serverRow.addView(serverInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
         serverRow.addView(refreshBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        serverRow.addView(scanServerBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
 
         fdroidRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -771,6 +779,11 @@ class AppManagerActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(12) })
         }
+        if (mode == "server") {
+            listContainer.addView(renderMessengerGuide(), LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) })
+        }
         if (cachedApps.isEmpty()) {
             val msg = when (mode) {
                 "server" -> "No apps loaded yet. Verify your PC IP/port (4466) and tap Refresh."
@@ -913,6 +926,15 @@ class AppManagerActivity : AppCompatActivity() {
             Toast.makeText(this, "Blocked by content policy: $reason", Toast.LENGTH_LONG).show()
             return
         }
+        if (isManagedMessenger(app)) {
+            // Managed builds must be checksum-verified AND attest-gated; no other path exists.
+            if (app.sha256.isBlank()) {
+                Toast.makeText(this, "Patched Messenger build needs a checksum from the server before install", Toast.LENGTH_LONG).show()
+                return
+            }
+            requireFeedRemovalAttestation(app) { proceedInstall(app, allowUnverified = false) }
+            return
+        }
         if (app.sha256.isBlank()) {
             // The artifact has no checksum available (e.g. F-Droid). Require explicit
             // operator confirmation before downloading and installing an unverified APK.
@@ -927,7 +949,63 @@ class AppManagerActivity : AppCompatActivity() {
         proceedInstall(app, allowUnverified = false)
     }
 
+    /** The managed Messenger build is the only managed package with special install rules. */
+    private fun isManagedMessenger(app: ManagedApp): Boolean =
+        app.packageName == DnsConfig.MANAGED_MESSENGER_PACKAGE
+
+    /**
+     * The only install path for the managed Messenger build: an explicit operator
+     * attestation that the build contains the feed removal. Fails closed — declining
+     * (or not checking the box) aborts the install. This is not an automated
+     * bytecode check.
+     */
+    private fun requireFeedRemovalAttestation(app: ManagedApp, onProceed: () -> Unit) {
+        val checkbox = android.widget.CheckBox(this).apply {
+            text = "I verified this build contains the feed removal"
+            setTextColor(themed("#1A1D1B", "#F3EFE8"))
+            setPadding(0, dp(12), 0, 0)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Patched Messenger — feed removal required")
+            .setMessage(
+                "${app.name}\n${app.packageName}\n\n" +
+                "Only Messenger builds with the feed removal may be installed. " +
+                "Verify the patch really removes the feed (no feed button/tab) before installing. " +
+                "Unsigned or unverified builds are never installed."
+            )
+            .setView(checkbox)
+            .setPositiveButton("Install") { _, _ -> onProceed() }
+            .setNegativeButton("Cancel") { _, _ ->
+                Toast.makeText(this, "Install cancelled — feed removal not attested", Toast.LENGTH_LONG).show()
+            }
+            .show()
+        val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        positive.isEnabled = false
+        checkbox.setOnCheckedChangeListener { _, checked -> positive.isEnabled = checked }
+    }
+
+    /** Guided steps for the managed Messenger build — shown at the top of the Server tab. */
+    private fun renderMessengerGuide(): TextView = TextView(this).apply {
+        text = "Messenger — patched build (Morphe-style flow)\n\n" +
+            "de-goop never hosts or redistributes the official Messenger APK — it guides you, exactly like Morphe.\n" +
+            "1. Obtain the official Messenger APK from an authorized source (e.g. Play Store).\n" +
+            "2. Patch it offline (Morphe) — keep the feed removal, use the managed package id:\n" +
+            "   ${DnsConfig.MANAGED_MESSENGER_PACKAGE}\n" +
+            "3. Serve the patched build via the server (apks/) and install here — installs are only\n" +
+            "   allowed after you attest that this build contains the feed removal."
+        textSize = 11.5f
+        setTextColor(themed("#6E3B32", "#EFC39F"))
+        setBackgroundColor(themed("#FBF1E8", "#2C2620"))
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+    }
+
     private fun proceedInstall(app: ManagedApp, allowUnverified: Boolean) {
+        if (isManagedMessenger(app) && allowUnverified) {
+            // Never let an unverifiable Messenger build through this path.
+            statusBanner.text = "Refused: patched Messenger install requires verification"
+            Toast.makeText(this, "Patched Messenger install requires a checksum — no unverified path", Toast.LENGTH_LONG).show()
+            return
+        }
         busyPackage = app.packageName
         busyLabel = "Starting..."
         statusBanner.text = "Installing ${app.name}..."
@@ -1788,7 +1866,7 @@ class AppManagerActivity : AppCompatActivity() {
 
     private fun startBlocklistScan() {
         transferSession = BlocklistTransfer.ImportSession()
-        addScanOverlay()
+        addScanOverlay("blocklist")
         val scanner = QrScanner(this@AppManagerActivity, scanSurfaceView!!) { text -> onQrScanned(text) }
         blocklistScan = scanner
         if (!scanner.isPermissionGranted()) {
@@ -1798,8 +1876,9 @@ class AppManagerActivity : AppCompatActivity() {
         scanner.start()
     }
 
-    private fun addScanOverlay() {
+    private fun addScanOverlay(mode: String) {
         if (scanOverlay != null) return
+        scanOverlayMode = mode
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(android.graphics.Color.BLACK)
@@ -1818,13 +1897,18 @@ class AppManagerActivity : AppCompatActivity() {
             marginEnd = dp(12)
         }
         scannerStatusView = TextView(this).apply {
-            text = "Scan the QR codes from the other phone to import your blocklist."
+            text = if (mode == "server")
+                "Scan the server QR from the provisioning page to connect."
+            else
+                "Scan the QR codes from the other phone to import your blocklist."
             textSize = 13f
             setTextColor(android.graphics.Color.WHITE)
             layoutParams = statusLp
         }
         bar.addView(scannerStatusView)
-        val stopBtn = editorialButton("Stop") { stopBlocklistScan() }.apply {
+        val stopBtn = editorialButton("Stop") {
+            if (mode == "server") stopServerScan() else stopBlocklistScan()
+        }.apply {
             setBackgroundColor(themed("#3A3F3C", "#4A4038"))
             setTextColor(android.graphics.Color.WHITE)
         }
@@ -1838,10 +1922,63 @@ class AppManagerActivity : AppCompatActivity() {
     private fun hideScanOverlay() {
         blocklistScan?.stop()
         blocklistScan = null
+        serverScan?.stop()
+        serverScan = null
         scanOverlay?.let { (window.decorView as android.view.ViewGroup).removeView(it) }
         scanOverlay = null
         scanSurfaceView = null
         scannerStatusView = null
+    }
+
+    /** Scan a server-URL QR from the provisioning page and fill the Server field. */
+    private fun startServerScan() {
+        if (scanOverlay != null) {
+            Toast.makeText(this, "Finish the current scan first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        addScanOverlay("server")
+        serverScan = QrScanner(this@AppManagerActivity, scanSurfaceView!!) { text -> onServerScanned(text) }
+        if (!(serverScan?.isPermissionGranted() ?: false)) {
+            requestPermissions(arrayOf(android.Manifest.permission.CAMERA), QR_SCAN_REQUEST_CODE)
+            return
+        }
+        serverScan?.start()
+    }
+
+    /** Parse a server-URL QR payload (http/https URL, host:port, or bare host). */
+    private fun parseServerQrPayload(text: String): String {
+        val raw = text.trim().trimEnd('/')
+        if (raw.isEmpty() || raw.length > 200) throw IllegalArgumentException("empty payload")
+        val withScheme = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "http://$raw"
+        val m = Regex("^(https?)://([^:/?#]+)(?::(\\d+))?/?$", RegexOption.IGNORE_CASE).matchEntire(withScheme)
+            ?: throw IllegalArgumentException("not a server URL")
+        val scheme = m.groupValues[1].lowercase()
+        val host = m.groupValues[2]
+        if (!Regex("^[0-9A-Za-z.\\-:]+$").matches(host)) throw IllegalArgumentException("bad host")
+        val port = m.groupValues[3].ifEmpty { "4466" }.toIntOrNull() ?: throw IllegalArgumentException("bad port")
+        if (port < 1 || port > 65535) throw IllegalArgumentException("bad port")
+        return "$scheme://$host:$port"
+    }
+
+    private fun onServerScanned(text: String) {
+        val clean = try {
+            parseServerQrPayload(text)
+        } catch (e: Exception) {
+            scannerStatusView?.text = "That QR is not a de-goop server URL — try another."
+            serverScan?.resetScanLatch()
+            return
+        }
+        hideScanOverlay()
+        serverInput.setText(clean)
+        prefs().edit().putString(KEY_SERVER_URL, clean).apply()
+        statusBanner.text = "Server set to $clean"
+        fetchCatalog()
+        Toast.makeText(this, "Server set to $clean", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun stopServerScan() {
+        hideScanOverlay()
+        statusBanner.text = "Server QR scan cancelled"
     }
 
     private fun stopBlocklistScan() {
@@ -2026,7 +2163,7 @@ class AppManagerActivity : AppCompatActivity() {
                     !DnsVpnManager.isRunning(this) -> "DNS VPN: not running (will reconnect)"
                     age == null -> "DNS VPN: running ($rulesLabel), no heartbeat yet"
                     age > 10 * 60_000L -> "DNS VPN: STALE (heartbeat ${age / 60_000} min ago, $rulesLabel) — restart to reconnect"
-                    else -> "DNS VPN: running (heartbeat ${age / 1000}s ago, $rulesLabel) — local hosts filter, Signal/WhatsApp allowed, Android Auto excluded"
+                    else -> "DNS VPN: running (heartbeat ${age / 1000}s ago, $rulesLabel) — local hosts filter, Signal/WhatsApp allowed, Android Auto and the patched Messenger excluded"
                 }
             }
         }

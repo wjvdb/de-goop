@@ -23,12 +23,27 @@ object DnsConfig {
     /** Alias IP for upstream [index] — routed /32 into the VPN only. */
     fun aliasFor(index: Int): String = "192.0.2.${index + 2}"
 
+    /** Package id of the Morphe-patched Messenger build that this device
+     *  manages. The APK is signed/patched offline and re-packaged with this
+     *  exact package id — do not point the server at an APK carrying any
+     *  other id, or neither the allowlist nor the VPN exclusion below will
+     *  match. Renaming the official Messenger package (com.facebook.orca)
+     *  is deliberate: a patched build must never collide with or silently
+     *  fail to install over the Play Store app (signature mismatch). */
+    const val MANAGED_MESSENGER_PACKAGE = "com.local.dumbphonedpc.messenger"
+
     /** Android Auto must never see the VPN, or it refuses to connect.
-     *  GMS/GSF share the com.google.uid.shared UID and carry AA transport/setup. */
+     *  GMS/GSF share the com.google.uid.shared UID and carry AA transport/setup.
+     *  The managed Morphe-patched Messenger is excluded the same way: its
+     *  upstream endpoints (Meta's backend) would be dead without network
+     *  access, which is what the allowlist in AppBlocklist is for. The patch
+     *  itself (no feed button) happens offline; there is no network-side
+     *  equivalent to filter it out. */
     val VPN_EXCLUDED_PACKAGES = listOf(
         "com.google.android.projection.gearhead",
         "com.google.android.gms",
         "com.google.android.gsf",
+        MANAGED_MESSENGER_PACKAGE,
     )
 
     /** Steven Black variant used by [HostsSyncWorker] (with ads/malware base). */
