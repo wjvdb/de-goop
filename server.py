@@ -1861,17 +1861,6 @@ def render_index_html(
         f'<a class="btn" href="/qr.png?{qs}" download="provisioning-qr.png">Save QR PNG</a>'
         if has_host else ""
     )
-    server_qs = urllib.parse.urlencode({"host": selected_host}) if has_host else ""
-    server_qr_html = (
-        f'<img src="/qr-server.svg?{server_qs}" alt="de-goop server URL QR" />'
-        if has_host else
-        '<div class="qr-placeholder"><strong>Server QR not generated yet</strong><br/>'
-        '<span>Pick a server IP under Wizard details to generate it.</span></div>'
-    )
-    save_server_qr_link = (
-        f'<a class="btn" href="/qr-server.png?{server_qs}" download="server-url-qr.png">Save server QR PNG</a>'
-        if has_host else ""
-    )
     json_pre_html = (
         html.escape(payload_json) if has_host
         else "Pick a server IP under Wizard details to generate the provisioning payload."
@@ -1944,7 +1933,6 @@ def render_index_html(
       display: flex; justify-content: center; align-items: center;
     }}
     .qr-box img {{ width: 100%; max-width: 340px; height: auto; display: block; }}
-    .qr-box img[alt="de-goop server URL QR"] {{ max-width: 220px; margin: 0 auto; }}
     .qr-note {{
       margin-top: 14px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase;
       color: var(--muted); line-height: 1.8;
@@ -2046,14 +2034,6 @@ def render_index_html(
         <div class="actions">
           <a class="btn" href="/dumbphone-dpc.apk">Download APK</a>
           {save_qr_link}
-        </div>
-        <p class="section-label" style="margin-top:26px;"><span>02 / Server URL QR</span><span>Scan</span></p>
-        <div class="qr-box" style="padding:14px;">
-          {server_qr_html}
-        </div>
-        <div class="qr-note">Scan this QR in de-goop's <strong>Server tab</strong> (Scan QR button) to connect and install managed apps.</div>
-        <div class="actions">
-          {save_server_qr_link}
         </div>
       </div>
 
@@ -2377,28 +2357,6 @@ class ProvisioningHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
-            return
-
-        if path in ("/qr-server.svg", "/qr-server.png"):
-            if not params["host"]:
-                self.send_error(HTTPStatus.BAD_REQUEST, "Select a server IP first")
-                return
-            server_url = f"http://{params['host']}:{PORT}"
-            fmt = "svg" if path.endswith(".svg") else "png"
-            try:
-                data = generate_qr_bytes(server_url, fmt)
-            except Exception:
-                self.send_error(HTTPStatus.INTERNAL_SERVER_ERROR, "QR generation failed")
-                return
-            self.send_response(HTTPStatus.OK)
-            self.send_header(
-                "Content-Type",
-                "image/svg+xml; charset=utf-8" if fmt == "svg" else "image/png",
-            )
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(data)
             return
 
         if path in ("/qr.svg", "/qr.png"):

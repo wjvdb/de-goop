@@ -273,11 +273,7 @@ object AppBlocklist {
         "com.android.vending",
         "com.google.android.apps.messaging",
         "com.spotify.music", // registers https://open.spotify.com handlers; music, not a browser
-        "com.android.chrome", // also the System WebView provider on this device; suspending it breaks WebView
-        // The Morphe-patched Messenger build (see DnsConfig.MANAGED_MESSENGER_PACKAGE): allowlisted
-        // so the sweep never uninstalls it. The official Messenger package (com.facebook.orca)
-        // stays blocked — the patch is the point of the whole exercise.
-        DnsConfig.MANAGED_MESSENGER_PACKAGE
+        "com.android.chrome" // also the System WebView provider on this device; suspending it breaks WebView
     )
 
     /**
