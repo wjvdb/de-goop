@@ -2117,6 +2117,7 @@ def render_index_html(
             <div class="k">Restrictions</div><div class="w-text"><code>DISALLOW_INSTALL_UNKNOWN_SOURCES</code>, <code>DISALLOW_SAFE_BOOT</code>, <code>DISALLOW_FACTORY_RESET</code>, <code>DISALLOW_ADD_USER</code>, <code>DISALLOW_CONFIG_PRIVATE_DNS</code>, <code>DISALLOW_DEBUGGING_FEATURES</code>; <code>DISALLOW_CONFIG_DATE_TIME</code> only during factory-reset countdown.</div>
             <div class="k">App enforcement</div><div class="w-text">Default-allow Play installs; instant suspension/hiding of social feeds and third-party browsers.</div>
             <div class="k">Embedded blocklist</div><div class="w-text">{mapped_domains:,} blocked host records ({total_lines:,} lines) synced daily into on-device hosts for local DNS VPN, plus hardcoded social domains in Chrome URLBlocklist.</div>
+            <div class="k">Contact</div><div class="w-text"><a class="btn" href="mailto:wimjan@daum.net?subject=de-goop%20feedback">Contact developer</a></div>
           </div>
         </div>
 

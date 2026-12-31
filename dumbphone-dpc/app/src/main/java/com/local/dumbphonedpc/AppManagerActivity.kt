@@ -542,6 +542,18 @@ class AppManagerActivity : AppCompatActivity() {
         serverControls.addView(uninstallBtn)
         serverControls.addView(uninstallTimeoutBtn)
         serverControls.addView(uninstallStatus)
+        val contactBtn = editorialButton("Contact developer") {
+            val intent = Intent(Intent.ACTION_SENDTO).apply {
+                data = android.net.Uri.parse("mailto:wimjan@daum.net")
+                putExtra(Intent.EXTRA_SUBJECT, "de-goop feedback")
+            }
+            try {
+                startActivity(intent)
+            } catch (_: Exception) {
+                Toast.makeText(this@AppManagerActivity, "No email app found (wimjan@daum.net)", Toast.LENGTH_LONG).show()
+            }
+        }
+        serverControls.addView(contactBtn)
         updateUninstallUi()
         header.addView(serverRow)
         header.addView(fdroidRow)
