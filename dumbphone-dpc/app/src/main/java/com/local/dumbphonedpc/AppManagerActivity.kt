@@ -2153,7 +2153,7 @@ class AppManagerActivity : AppCompatActivity() {
         val phase = FactoryResetManager.phase(this)
         when (phase) {
             FactoryResetManager.PHASE_COUNTDOWN -> {
-                uninstallBtn.text = "Factory reset in ${formatRemaining(FactoryResetManager.phaseEnd(this) - now)}"
+                uninstallBtn.text = "Factory reset available in ${formatRemaining(FactoryResetManager.phaseEnd(this) - now)}"
                 uninstallBtn.isEnabled = false
                 uninstallTimeoutBtn.visibility = android.view.View.VISIBLE
                 uninstallTimeoutBtn.text = "Change timeout (+24 h) — now $timeoutHours h"
