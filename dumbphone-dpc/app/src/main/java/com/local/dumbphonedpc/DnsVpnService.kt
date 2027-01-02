@@ -19,8 +19,8 @@ import java.io.File
  * Apps bind to the VPN network (it out-scores Wi-Fi), so without the
  * default route their TCP would have nowhere to go. The Rust loop
  * filters DNS and relays all other traffic out via the physical network
- * (protected sockets). Android Auto (Gearhead) is explicitly disallowed
- * from the VPN.
+ * (protected sockets). Android Auto (Gearhead), WhatsApp, and Signal are
+ * explicitly disallowed from the VPN.
  *
  * The blocking packet loop runs in Rust ([DnsRust.nativeRunVpn]); this
  * service owns establishment, the reconnect loop with backoff, and a

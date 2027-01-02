@@ -24,11 +24,14 @@ object DnsConfig {
     fun aliasFor(index: Int): String = "192.0.2.${index + 2}"
 
     /** Android Auto must never see the VPN, or it refuses to connect.
-     *  GMS/GSF share the com.google.uid.shared UID and carry AA transport/setup. */
+     *  GMS/GSF share the com.google.uid.shared UID and carry AA transport/setup.
+     *  WhatsApp/Signal bypass the VPN entirely so calls/messages are never affected. */
     val VPN_EXCLUDED_PACKAGES = listOf(
         "com.google.android.projection.gearhead",
         "com.google.android.gms",
         "com.google.android.gsf",
+        "com.whatsapp",
+        "org.thoughtcrime.securesms",
     )
 
     /** Steven Black variant used by [HostsSyncWorker] (with ads/malware base). */

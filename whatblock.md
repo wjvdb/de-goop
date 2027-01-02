@@ -165,6 +165,8 @@ whitelist overrides the hosts list regardless of what it says.
 
 Android Auto (`gearhead`), Play services, and GSF are explicitly **outside** the VPN (they
 share the com.google.uid.shared UID and carry AA transport/setup; a tunnel breaks AA).
+WhatsApp (`com.whatsapp`) and Signal (`org.thoughtcrime.securesms`) are also excluded from the
+VPN so their traffic bypasses the tunnel entirely (DNS whitelist still applies separately).
 
 **What this layer does NOT do**
 
@@ -211,7 +213,7 @@ blocked domains — is enforced immediately and also included in Layer 2/3/4 as 
 | WhatsApp, Telegram, Signal, Gmail/GM, Google Maps, Messages, Spotify | In the allowlist. |
 | System UI, launchers, Settings, Play Store, setup wizards, GMS | Protected — never suspended, never touched. |
 | Chrome (as the WebView provider) | Hidden as a browser, but the WebView core stays alive. |
-| Android Auto (gearhead), Play services, GSF | Excluded from the VPN so Auto and provisioning stay alive. |
+| Android Auto (gearhead), Play services, GSF, WhatsApp, Signal | Excluded from the VPN (Auto/provisioning stay alive; WhatsApp/Signal bypass tunnel entirely). |
 | Your existing home screen | Never blocked, regardless of what else matches. |
 | Normal traffic (apps, music, chats, file sync) that is not on the hosts list | The VPN relays TCP out normally. |
 
