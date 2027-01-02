@@ -22,3 +22,7 @@ server.log
 # Local-only signing-key notes (contains the live keystore password)
 AI-GUIDE.md
 __pycache__/
+
+# Local-only release process notes (never public)
+how-to-release.md
+tools/
